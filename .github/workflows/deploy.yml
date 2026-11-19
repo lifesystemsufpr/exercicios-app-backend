@@ -1,0 +1,37 @@
+name: Validate and publish images
+
+on:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-exercicios-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    uses: lifesystemsufpr/lifesystems-infra/.github/workflows/reusable-node-ci.yml@main
+    with:
+      node_version: "24"
+      package_manager: npm
+      install_command: "DATABASE_URL=postgresql://ci:ci@localhost:5432/exercicios npm ci && DATABASE_URL=postgresql://ci:ci@localhost:5432/exercicios npm run prisma:generate"
+      typecheck_command: "npm run typecheck"
+      build_command: "DATABASE_URL=postgresql://ci:ci@localhost:5432/exercicios npm run build && test -s dist/src/server.js"
+
+  publish:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    needs: quality
+    permissions:
+      contents: read
+      packages: write
+    uses: lifesystemsufpr/lifesystems-infra/.github/workflows/reusable-publish-image.yml@main
+    with:
+      application: exercicios
+      component: api
+      environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      variants_json: '[{"name":"api","tag_suffix":"","build_args":""}]'
+    secrets: inherit
