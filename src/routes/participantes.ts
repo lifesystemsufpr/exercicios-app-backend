@@ -70,6 +70,47 @@ function parseSexo(valor: unknown): Sexo | null | undefined {
   return null;
 }
 
+function formatarDataNascimento(valor: Date | null): string | null {
+  if (!valor) {
+    return null;
+  }
+  return valor.toISOString().slice(0, 10);
+}
+
+// Listagem para pesquisador e administrador: nomes e dados demográficos.
+participantesRouter.get('/', async (_req, res) => {
+  try {
+    const participantes = await prisma.participante.findMany({
+      orderBy: { usuario: { nome: 'asc' } },
+      select: {
+        id: true,
+        cpf: true,
+        dataAdesao: true,
+        dataNascimento: true,
+        sexo: true,
+        usuario: { select: { id: true, nome: true, email: true } },
+      },
+    });
+
+    return res.json(
+      participantes.map((participante) => ({
+        participanteId: participante.id,
+        usuarioId: participante.usuario.id,
+        nome: participante.usuario.nome,
+        email: participante.usuario.email,
+        cpf: participante.cpf,
+        dataAdesao: participante.dataAdesao,
+        dataNascimento: formatarDataNascimento(participante.dataNascimento),
+        sexo: participante.sexo,
+      })),
+    );
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
+  }
+});
+
 // Cadastro de participante feito pelo administrador na área web. O participante
 // entra no aplicativo com o CPF e a senha definidos aqui.
 participantesRouter.post('/', exigirAdmin, async (req, res) => {
@@ -169,11 +210,132 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
       email: usuario.email,
       cpf: usuario.participante!.cpf,
       dataAdesao: usuario.participante!.dataAdesao,
-      dataNascimento: usuario.participante!.dataNascimento,
+      dataNascimento: formatarDataNascimento(usuario.participante!.dataNascimento),
       sexo: usuario.participante!.sexo,
     });
   } catch (error) {
     // Corrida entre a verificação acima e o insert: outro cadastro usou o mesmo dado.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ error: 'CPF ou email já cadastrado' });
+    }
+    return res
+      .status(500)
+      .json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
+  }
+});
+
+// Edição de participante pelo administrador. Senha é opcional (só altera se enviada).
+// Não há DELETE de participante — regra de negócio da área admin.
+participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
+  const participanteId = Number(req.params.participanteId);
+  if (!Number.isFinite(participanteId) || participanteId <= 0) {
+    return res.status(400).json({ error: 'participanteId inválido' });
+  }
+
+  const { nome, cpf, email, senha, dataNascimento, sexo } = req.body as {
+    nome?: unknown;
+    cpf?: unknown;
+    email?: unknown;
+    senha?: unknown;
+    dataNascimento?: unknown;
+    sexo?: unknown;
+  };
+
+  if (!textoPreenchido(nome)) {
+    return res.status(400).json({ error: 'Nome é obrigatório' });
+  }
+  if (nome.includes('@')) {
+    return res.status(400).json({ error: 'Informe o nome do participante, não o email' });
+  }
+  if (!textoPreenchido(cpf) || !cpfValido(cpf)) {
+    return res.status(400).json({ error: 'Informe um CPF válido' });
+  }
+  if (!textoPreenchido(email) || !FORMATO_EMAIL.test(email.trim())) {
+    return res.status(400).json({ error: 'Informe um email válido' });
+  }
+
+  const dataNascimentoParseada = parseDataNascimento(dataNascimento);
+  if (dataNascimentoParseada === undefined) {
+    return res.status(400).json({ error: 'Data de nascimento é obrigatória' });
+  }
+  if (dataNascimentoParseada === null) {
+    return res.status(400).json({ error: 'Informe uma data de nascimento válida e não futura' });
+  }
+
+  const sexoParseado = parseSexo(sexo);
+  if (sexoParseado === undefined) {
+    return res.status(400).json({ error: 'Sexo é obrigatório' });
+  }
+  if (sexoParseado === null) {
+    return res.status(400).json({ error: 'sexo deve ser "FEMININO" ou "MASCULINO"' });
+  }
+
+  const atualizarSenha = textoPreenchido(senha);
+  if (atualizarSenha && !senhaAtendeRegra(senha)) {
+    return res.status(400).json({ error: 'A senha deve ter pelo menos 8 caracteres, com letras e números' });
+  }
+
+  const cpfNormalizado = cpf.replace(/\D/g, '');
+  const emailNormalizado = email.trim().toLowerCase();
+
+  try {
+    const participante = await prisma.participante.findUnique({
+      where: { id: participanteId },
+      select: { id: true, usuarioId: true },
+    });
+    if (!participante) {
+      return res.status(404).json({ error: 'Participante não encontrado' });
+    }
+
+    const [cpfEmUso, emailEmUso] = await Promise.all([
+      prisma.participante.findFirst({
+        where: { cpf: cpfNormalizado, id: { not: participanteId } },
+        select: { id: true },
+      }),
+      prisma.usuario.findFirst({
+        where: {
+          email: { equals: emailNormalizado, mode: 'insensitive' },
+          id: { not: participante.usuarioId },
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (cpfEmUso) {
+      return res.status(409).json({ error: 'Já existe um participante cadastrado com este CPF' });
+    }
+    if (emailEmUso) {
+      return res.status(409).json({ error: 'Já existe um usuário cadastrado com este email' });
+    }
+
+    const atualizado = await prisma.usuario.update({
+      where: { id: participante.usuarioId },
+      data: {
+        nome: nome.trim(),
+        email: emailNormalizado,
+        participante: {
+          update: {
+            cpf: cpfNormalizado,
+            dataNascimento: dataNascimentoParseada,
+            sexo: sexoParseado,
+            ...(atualizarSenha ? { senha: await gerarHashSenha(senha) } : {}),
+          },
+        },
+      },
+      include: { participante: true },
+    });
+
+    return res.json({
+      participanteId: atualizado.participante!.id,
+      usuarioId: atualizado.id,
+      nome: atualizado.nome,
+      email: atualizado.email,
+      cpf: atualizado.participante!.cpf,
+      dataAdesao: atualizado.participante!.dataAdesao,
+      dataNascimento: formatarDataNascimento(atualizado.participante!.dataNascimento),
+      sexo: atualizado.participante!.sexo,
+    });
+  } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return res.status(409).json({ error: 'CPF ou email já cadastrado' });
     }
