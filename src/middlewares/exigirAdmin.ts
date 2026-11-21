@@ -30,6 +30,8 @@ export async function exigirAdmin(req: Request, res: Response, next: NextFunctio
       return;
     }
 
+    // Disponível nas rotas protegidas (ex.: impedir autoexclusão).
+    res.locals.usuarioId = usuario.id;
     next();
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
