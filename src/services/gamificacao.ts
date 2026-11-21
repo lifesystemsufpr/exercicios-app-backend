@@ -49,6 +49,31 @@ type SessaoGamificacao = {
   };
 };
 
+/** O que UMA sessão rendeu. Base dos pop-ups de prêmios mostrados depois da avaliação do treino. */
+export type PremioSessao =
+  | { tipo: 'TREINO'; pontos: number }
+  | { tipo: 'BONUS_SEGUNDO_TREINO'; pontos: number }
+  | { tipo: 'MEDALHA'; pontos: number }
+  | { tipo: 'ESTRELA'; pontos: number }
+  /** Nível concluído: troféu + estrela + pontos. */
+  | { tipo: 'TROFEU'; pontos: number; fase: FaseTreino; nivel: number };
+
+export type ProgressaoSessao =
+  | { tipo: 'NIVEL'; novaFase: FaseTreino; novoNivel: number }
+  | { tipo: 'FASE'; faseAnterior: FaseTreino; novaFase: FaseTreino; novoNivel: number }
+  | { tipo: 'PROGRAMA_CONCLUIDO' };
+
+export type ResumoSessao = {
+  /** Fase do treino feito: define a cor dos prêmios (bronze, prata, ouro). */
+  fase: FaseTreino;
+  nivel: number;
+  /** 1, 2 ou 3: qual treino da semana foi este. */
+  ordemNaSemana: number;
+  pontosGanhos: number;
+  premios: PremioSessao[];
+  progressao: ProgressaoSessao | null;
+};
+
 type PerfilCalculado = {
   faseAtual: FaseTreino;
   nivelAtual: number;
@@ -57,6 +82,7 @@ type PerfilCalculado = {
   medalhas: number;
   trofeus: number;
   pontosPorSessao: Map<number, number>;
+  resumoPorSessao: Map<number, ResumoSessao>;
 };
 
 export function inicioDaSemana(data: Date): Date {
@@ -191,11 +217,17 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
     (a, b) => a.dataInicio.getTime() - b.dataInicio.getTime(),
   );
   const pontosPorSessao = new Map<number, number>();
+  const premiosPorSessao = new Map<number, PremioSessao[]>();
+  const ordemNaSemanaPorSessao = new Map<number, number>();
+  const registrarPremio = (sessaoId: number, premio: PremioSessao) => {
+    premiosPorSessao.set(sessaoId, [...(premiosPorSessao.get(sessaoId) ?? []), premio]);
+  };
   const sessoesPorNivel = new Map<string, SessaoGamificacao[]>();
   const sessoesPorSemana = new Map<string, SessaoGamificacao[]>();
 
   for (const sessao of sessoesOrdenadas) {
     adicionarPontosSessao(pontosPorSessao, sessao.id, PONTOS_POR_SESSAO);
+    registrarPremio(sessao.id, { tipo: 'TREINO', pontos: PONTOS_POR_SESSAO });
 
     const nivelKey = chaveNivel(sessao.treino.fase, sessao.treino.nivel);
     sessoesPorNivel.set(nivelKey, [...(sessoesPorNivel.get(nivelKey) ?? []), sessao]);
@@ -227,9 +259,11 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
   for (const semana of semanasOrdenadas) {
     const segundaSessao = semana.sessoes[1];
     const terceiraSessao = semana.sessoes[2];
+    semana.sessoes.forEach((sessao, indice) => ordemNaSemanaPorSessao.set(sessao.id, indice + 1));
 
     if (segundaSessao) {
       adicionarPontosSessao(pontosPorSessao, segundaSessao.id, BONUS_DUAS_SESSOES_SEMANA);
+      registrarPremio(segundaSessao.id, { tipo: 'BONUS_SEGUNDO_TREINO', pontos: BONUS_DUAS_SESSOES_SEMANA });
       if (segundaSessao.treino.fase === faseAtual) {
         pontos += BONUS_DUAS_SESSOES_SEMANA;
       }
@@ -237,6 +271,7 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
 
     if (terceiraSessao) {
       adicionarPontosSessao(pontosPorSessao, terceiraSessao.id, BONUS_TRES_SESSOES_SEMANA);
+      registrarPremio(terceiraSessao.id, { tipo: 'MEDALHA', pontos: BONUS_TRES_SESSOES_SEMANA });
       if (terceiraSessao.treino.fase === faseAtual) {
         pontos += BONUS_TRES_SESSOES_SEMANA;
         medalhas += 1;
@@ -259,6 +294,7 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
     if (semanasSeguidas === 3) {
       const sessaoPremiada = semana.sessoes[2];
       adicionarPontosSessao(pontosPorSessao, sessaoPremiada.id, BONUS_TRES_SEMANAS_SEGUIDAS);
+      registrarPremio(sessaoPremiada.id, { tipo: 'ESTRELA', pontos: BONUS_TRES_SEMANAS_SEGUIDAS });
       estrelas += 1;
       if (sessaoPremiada.treino.fase === faseAtual) {
         pontos += BONUS_TRES_SEMANAS_SEGUIDAS;
@@ -283,6 +319,7 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
       if (indiceConclusao !== null) {
         const sessaoPremiada = sessoesOrdenadasDoNivel[indiceConclusao];
         adicionarPontosSessao(pontosPorSessao, sessaoPremiada.id, BONUS_NIVEL_COMPLETO);
+        registrarPremio(sessaoPremiada.id, { tipo: 'TROFEU', pontos: BONUS_NIVEL_COMPLETO, fase, nivel });
         trofeus += 1;
         estrelas += 1;
         if (fase === faseAtual) {
@@ -290,6 +327,33 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
         }
       }
     }
+  }
+
+  const resumoPorSessao = new Map<number, ResumoSessao>();
+  for (const sessao of sessoesOrdenadas) {
+    const premios = premiosPorSessao.get(sessao.id) ?? [];
+    const trofeu = premios.find((premio) => premio.tipo === 'TROFEU');
+    let progressao: ProgressaoSessao | null = null;
+
+    if (trofeu && trofeu.tipo === 'TROFEU') {
+      const proximaFase = faseSeguinte(trofeu.fase);
+      if (trofeu.nivel === 1) {
+        progressao = { tipo: 'NIVEL', novaFase: trofeu.fase, novoNivel: 2 };
+      } else if (proximaFase) {
+        progressao = { tipo: 'FASE', faseAnterior: trofeu.fase, novaFase: proximaFase, novoNivel: 1 };
+      } else {
+        progressao = { tipo: 'PROGRAMA_CONCLUIDO' };
+      }
+    }
+
+    resumoPorSessao.set(sessao.id, {
+      fase: sessao.treino.fase,
+      nivel: sessao.treino.nivel,
+      ordemNaSemana: ordemNaSemanaPorSessao.get(sessao.id) ?? 1,
+      pontosGanhos: pontosPorSessao.get(sessao.id) ?? 0,
+      premios,
+      progressao,
+    });
   }
 
   return {
@@ -300,6 +364,7 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
     medalhas,
     trofeus,
     pontosPorSessao,
+    resumoPorSessao,
   };
 }
 
