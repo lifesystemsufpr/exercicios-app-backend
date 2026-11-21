@@ -124,6 +124,8 @@ app.post('/avaliacoes', async (req, res) => {
         trofeus: gamificacao.trofeus,
         pontosGanhosSessao: gamificacao.pontosPorSessao.get(sessaoIdNumerico) ?? 0,
       },
+      // O que este treino rendeu (pop-up de prêmios do app). null = a sessão não conta (< 50%).
+      resumoSessao: gamificacao.resumoPorSessao.get(sessaoIdNumerico) ?? null,
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {

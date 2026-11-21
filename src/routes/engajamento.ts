@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import { FaseTreino } from '../../generated/prisma/client';
 import { prisma } from '../prismaClient';
+import { calcularProgressoNivel } from '../services/progressoNivel';
 import { validarPermissaoVisualizarEngajamento } from '../middlewares/engajamentoPermissao';
 import {
   calcularSequenciaSemanasCompletas,
@@ -57,27 +58,6 @@ function formatarDataCurta(data: Date): string {
   const dia = String(data.getDate()).padStart(2, '0');
   const mes = String(data.getMonth() + 1).padStart(2, '0');
   return `${dia}/${mes}`;
-}
-
-// Mantidas porque routes/participantes.ts ainda usa (tela Início).
-export function objetivoPorFase(fase: FaseTreino): number {
-  if (fase === FaseTreino.INICIANTE) {
-    return 10;
-  }
-  if (fase === FaseTreino.INTERMEDIARIO) {
-    return 20;
-  }
-  return 30;
-}
-
-export function proximaFase(fase: FaseTreino): FaseTreino | null {
-  if (fase === FaseTreino.INICIANTE) {
-    return FaseTreino.INTERMEDIARIO;
-  }
-  if (fase === FaseTreino.INTERMEDIARIO) {
-    return FaseTreino.AVANCADO;
-  }
-  return null;
 }
 
 function faseParaLabel(fase: FaseTreino): string {
@@ -182,17 +162,8 @@ engajamentoRouter.get('/', validarPermissaoVisualizarEngajamento, async (req, re
     const participanteForaDoTopo =
       linhaDoParticipante && linhaDoParticipante.posicao > TAMANHO_TOPO_RANKING ? linhaDoParticipante : null;
 
-    const treinoDoNivel = await prisma.treino.findFirst({
-      where: { fase, nivel: nivelAtual, ativo: true },
-      select: { quantidadeSemanas: true },
-    });
-    const sessoesNecessarias = Math.max(1, treinoDoNivel?.quantidadeSemanas ?? 1) * SESSOES_POR_SEMANA;
-    const sessoesRealizadas = sessoes.filter(
-      (sessao) => sessao.treino.fase === fase && sessao.treino.nivel === nivelAtual,
-    ).length;
-    const progressoPercentual = Math.min(100, Math.round((sessoesRealizadas / sessoesNecessarias) * 100));
-    const programaConcluido =
-      fase === FaseTreino.AVANCADO && nivelAtual === 2 && sessoesRealizadas >= sessoesNecessarias;
+    const { sessoesRealizadas, sessoesNecessarias, progressoPercentual, programaConcluido } =
+      await calcularProgressoNivel(fase, nivelAtual, sessoes);
 
     // Percepção de esforço: só sessões com resposta (0 é um valor válido da escala OMNI).
     const percepcaoEsforco = sessoes
@@ -221,7 +192,7 @@ engajamentoRouter.get('/', validarPermissaoVisualizarEngajamento, async (req, re
       },
       nivel: {
         nivelAtual,
-        sessoesRealizadas: Math.min(sessoesRealizadas, sessoesNecessarias),
+        sessoesRealizadas,
         sessoesNecessarias,
         progressoPercentual,
         programaConcluido,

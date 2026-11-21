@@ -9,7 +9,7 @@ import { faseParaLabel } from '../utils/treino';
 import { filtroSessoesQueContam, inicioDaSemana } from '../services/gamificacao';
 import { MENSAGEM_PERGUNTA_REFAZER_TREINO } from '../services/mensagens';
 import { tokenPushValido } from '../services/pushNotifications';
-import { objetivoPorFase, proximaFase } from './engajamento';
+import { calcularProgressoNivel } from '../services/progressoNivel';
 
 export const participantesRouter = Router();
 
@@ -358,7 +358,10 @@ participantesRouter.get('/:participanteId/perfil', async (req, res) => {
       include: {
         usuario: true,
         perfil: true,
-        sessoes: { where: filtroSessoesQueContam },
+        sessoes: {
+          where: filtroSessoesQueContam,
+          include: { treino: { select: { fase: true, nivel: true } } },
+        },
       },
     });
 
@@ -367,9 +370,10 @@ participantesRouter.get('/:participanteId/perfil', async (req, res) => {
     }
 
     const faseAtual = participante.perfil?.faseAtual ?? FaseTreino.INICIANTE;
+    const nivelAtual = participante.perfil?.nivelAtual ?? 1;
     const totalTreinosConcluidos = participante.sessoes.length;
-    const objetivoFase = objetivoPorFase(faseAtual);
-    const proxFase = proximaFase(faseAtual);
+    // Mesmo cálculo da tela de ranking (regra por nível: 18 ou 24 treinos, ou OMNI).
+    const progresso = await calcularProgressoNivel(faseAtual, nivelAtual, participante.sessoes);
 
     return res.json({
       participanteId: participante.id,
@@ -383,10 +387,11 @@ participantesRouter.get('/:participanteId/perfil', async (req, res) => {
       totalTreinosConcluidos,
       avatarGenero: participante.perfil?.avatarGenero ?? null,
       nomeAvatar: participante.perfil?.nomeAvatar ?? null,
+      nivelAtual,
       proximoNivel: {
-        nivelAtual: faseParaLabel(faseAtual),
-        proximoNivel: proxFase ? faseParaLabel(proxFase) : null,
-        treinosFaltantes: Math.max(0, objetivoFase - totalTreinosConcluidos),
+        nivelAtual: progresso.nivelAtualLabel,
+        proximoNivel: progresso.proximoNivelLabel,
+        treinosFaltantes: progresso.treinosFaltantes,
       },
     });
   } catch (error) {
