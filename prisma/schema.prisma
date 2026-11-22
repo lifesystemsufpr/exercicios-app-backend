@@ -129,12 +129,16 @@ model Treino {
   instrucao              String
   fase                   FaseTreino
   nivel                  Int
+  /// Ordem sequencial do treino dentro da mesma fase+nível (A=1, B=2, C=3…).
+  /// O app cicla A→B→C→A após sessões válidas (≥50%); avanço de fase/nível é da gamificação.
+  ordem                  Int               @default(1)
   quantidadeSemanas      Int               @map("quantidade_semanas")
   duracaoEstimadaMinutos Int               @map("duracao_estimada_minutos")
   ativo                  Boolean           @default(true)
   sessoes                SessaoTreino[]
   exercicios             TreinoExercicio[]
 
+  @@index([fase, nivel, ordem])
   @@map("treino")
 }
 
@@ -168,13 +172,17 @@ model SessaoTreino {
   esforcoOmni            Int?             @map("esforco_omni")
   pontosGanhos           Int              @default(0) @map("pontos_ganhos")
   /**
-   * Controla a "terceira mensagem" do fluxo de finalização antecipada (1% a
-   * 49% do treino): "Quando você retornar por aqui, deseja refazer esse
-   * treino?". Marcado como true depois que a pergunta aparece uma vez na
-   * tela inicial, para não repetir em todo login. Só é relevante quando
-   * status = INTERROMPIDA e percentualConcluido < 50.
+   * Controla a opção opcional "deseja refazer esse treino?" na tela inicial.
+   * Marcado como true depois que a pergunta aparece uma vez. Só é relevante
+   * quando status = INTERROMPIDA e percentualConcluido >= 50 (abaixo disso o
+   * refazer é obrigatório e o card opcional não aparece).
    */
   perguntaRefazerExibida Boolean          @default(false) @map("pergunta_refazer_exibida")
+  /**
+   * Resposta à opção de refazer (só ≥50% interrompida). null = ainda não
+   * respondeu; true = manter o mesmo treino na fila; false = avançar A→B→C.
+   */
+  desejaRefazer          Boolean?         @map("deseja_refazer")
   participante           Participante     @relation(fields: [participanteId], references: [id])
   treino                 Treino           @relation(fields: [treinoId], references: [id])
   exercicios             SessaoExercicio[]

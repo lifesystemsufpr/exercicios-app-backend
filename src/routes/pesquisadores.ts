@@ -3,11 +3,10 @@ import { Router } from 'express';
 import { exigirAdmin } from '../middlewares/exigirAdmin';
 import { prisma } from '../prismaClient';
 import { Prisma, TipoUsuario } from '../../generated/prisma/client';
+import { validarEmail } from '../utils/email';
 import { gerarHashSenha, senhaAtendeRegra } from '../utils/senha';
 
 export const pesquisadoresRouter = Router();
-
-const FORMATO_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function textoPreenchido(valor: unknown): valor is string {
   return typeof valor === 'string' && valor.trim().length > 0;
@@ -55,8 +54,9 @@ pesquisadoresRouter.post('/', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Informe o nome do pesquisador, não o email' });
   }
 
-  if (!textoPreenchido(email) || !FORMATO_EMAIL.test(email.trim())) {
-    return res.status(400).json({ error: 'Informe um email válido' });
+  const emailValidado = validarEmail(email);
+  if (!emailValidado.ok) {
+    return res.status(400).json({ error: emailValidado.erro });
   }
 
   if (!textoPreenchido(senha)) {
@@ -68,7 +68,7 @@ pesquisadoresRouter.post('/', exigirAdmin, async (req, res) => {
   }
 
   try {
-    const emailNormalizado = email.trim().toLowerCase();
+    const emailNormalizado = emailValidado.email;
 
     const emailEmUso = await prisma.usuario.findFirst({
       where: { email: { equals: emailNormalizado, mode: 'insensitive' } },
@@ -124,8 +124,9 @@ pesquisadoresRouter.patch('/:pesquisadorId', exigirAdmin, async (req, res) => {
   if (nome.includes('@')) {
     return res.status(400).json({ error: 'Informe o nome do pesquisador, não o email' });
   }
-  if (!textoPreenchido(email) || !FORMATO_EMAIL.test(email.trim())) {
-    return res.status(400).json({ error: 'Informe um email válido' });
+  const emailValidadoEdicao = validarEmail(email);
+  if (!emailValidadoEdicao.ok) {
+    return res.status(400).json({ error: emailValidadoEdicao.erro });
   }
 
   const atualizarSenha = textoPreenchido(senha);
@@ -133,7 +134,7 @@ pesquisadoresRouter.patch('/:pesquisadorId', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'A senha deve ter pelo menos 8 caracteres, com letras e números' });
   }
 
-  const emailNormalizado = email.trim().toLowerCase();
+  const emailNormalizado = emailValidadoEdicao.email;
 
   try {
     const pesquisador = await prisma.pesquisador.findUnique({
