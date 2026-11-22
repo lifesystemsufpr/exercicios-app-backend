@@ -118,7 +118,7 @@ type CenarioParticipante = {
   semanas: SemanaPlano[];
   /** Nota OMNI de cada sessão que conta, pelo índice da sessão no nível e pela fase/nível. */
   omni: (indiceNoNivel: number, fase: FaseTreino, nivel: number) => number;
-  /** A última sessão (<50%) ainda não mostrou a pergunta "deseja refazer?". */
+  /** A última sessão (≥50% interrompida) ainda não mostrou a opção "deseja refazer?". */
   perguntaRefazerPendente?: boolean;
 };
 
@@ -244,7 +244,7 @@ const CENARIOS: CenarioParticipante[] = [
   },
   {
     chave: 'rita',
-    cenario: 'Interrompeu o último treino com 30% (não conta): ao entrar, aparece "deseja refazer esse treino?"',
+    cenario: 'Interrompeu o último treino com 30% (não conta): sem card opcional de refazer — refazer é obrigatório (treino ativo não avança)',
     nome: 'Rita de Cássia Mendes',
     sexo: Sexo.FEMININO,
     idade: 66,
@@ -252,11 +252,10 @@ const CENARIOS: CenarioParticipante[] = [
     nomeAvatar: 'Ritinha',
     semanas: [[s(), s(), s()], [s(), s()], [s(), s(30)]],
     omni: omniAdaptacao,
-    perguntaRefazerPendente: true,
   },
   {
     chave: 'raimundo',
-    cenario: 'Treinos interrompidos entre 50% e 99% (CONTAM: pontuam e pedem OMNI), inclusive nesta semana',
+    cenario: 'Último treino interrompido com 75% (conta): ao entrar, aparece a opção opcional "deseja refazer?"',
     nome: 'Raimundo Santos',
     sexo: Sexo.MASCULINO,
     idade: 71,
@@ -269,6 +268,7 @@ const CENARIOS: CenarioParticipante[] = [
       [s(75)],
     ],
     omni: omniAdaptacao,
+    perguntaRefazerPendente: true,
   },
   {
     chave: 'helena',
@@ -421,8 +421,8 @@ type ChaveExercicio = keyof typeof EXERCICIOS;
 
 /**
  * Exercícios de cada treino, na ordem: aquecimento, força/coordenação e equilíbrio.
- * Cada nível tem 3 treinos (A, B e C), criados nessa ordem (id crescente): é a ordem em que
- * o app alterna os treinos do participante dentro do nível.
+ * Cada nível tem 3 treinos (A, B e C) com ordem 1, 2 e 3: é a sequência em que
+ * o app alterna os treinos do participante dentro do nível (cicla ao concluir o último).
  */
 const COMPOSICAO_TREINOS: Record<string, ChaveExercicio[][]> = {
   'INICIANTE:1': [
@@ -581,13 +581,14 @@ async function criarTreinos(pesquisadorId: number, avisos: string[]) {
       }));
 
       const duracao = calcularDuracaoEstimadaMinutos(itens);
-      // Criados em sequência: o id crescente define a ordem de alternância (A → B → C → A…).
+      // ordem 1,2,3 = A→B→C; o app cicla após sessões válidas (≥50%).
       const treino = await prisma.treino.create({
         data: {
           nome: `${LABEL_FASE[config.fase]} – Nível ${config.nivel} · Treino ${NOMES_TREINO[posicao]}`,
           instrucao: 'Cadeira firme, garrafas de água (ou halteres leves) e elástico',
           fase: config.fase,
           nivel: config.nivel,
+          ordem: posicao + 1,
           quantidadeSemanas: config.semanas,
           duracaoEstimadaMinutos: duracao,
           ativo: true,
@@ -721,8 +722,8 @@ async function criarParticipantes(treinos: TreinosPorNivel) {
     });
     const participanteId = usuario.participante!.id;
 
-    // Mesma regra do app: sessão que conta avança A → B → C → A…; sessão < 50% não conta e
-    // a próxima repete o mesmo treino.
+    // Mesma regra do app (services/treinoAtivo): sessão que conta avança A → B → C → A…;
+    // sessão < 50% não conta e a próxima repete o mesmo treino.
     const proximoNoNivel = new Map<string, number>();
 
     for (const [indiceSessao, sessao] of sessoes.entries()) {
@@ -747,7 +748,21 @@ async function criarParticipantes(treinos: TreinosPorNivel) {
           percentualConcluido: sessao.pct,
           status: sessao.pct >= 100 ? StatusSessao.CONCLUIDA : StatusSessao.INTERROMPIDA,
           esforcoOmni: sessao.omni,
-          perguntaRefazerExibida: sessao.pct < PERCENTUAL_MINIMO_PARA_CONTAR ? !(ultima && cenario.perguntaRefazerPendente) : false,
+          // Opção "refazer" só para ≥50% interrompido; <50% não tem card opcional.
+          // desejaRefazer null = pendente (mantém o treino); false = já recusou (avança).
+          perguntaRefazerExibida:
+            sessao.pct >= PERCENTUAL_MINIMO_PARA_CONTAR && sessao.pct < 100
+              ? !(ultima && cenario.perguntaRefazerPendente)
+              : true,
+          desejaRefazer:
+            sessao.pct >= PERCENTUAL_MINIMO_PARA_CONTAR &&
+            sessao.pct < 100 &&
+            ultima &&
+            cenario.perguntaRefazerPendente
+              ? null
+              : sessao.pct >= PERCENTUAL_MINIMO_PARA_CONTAR && sessao.pct < 100
+                ? false
+                : null,
           exercicios: {
             create: treino.exercicioIds.map((exercicioId, i) => ({
               exercicioId,
