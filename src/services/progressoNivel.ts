@@ -50,6 +50,7 @@ export async function calcularProgressoNivel(
   const treinoDoNivel = await prisma.treino.findFirst({
     where: { fase, nivel: nivelAtual, ativo: true },
     select: { quantidadeSemanas: true },
+    orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
   });
 
   const sessoesNecessarias = Math.max(1, treinoDoNivel?.quantidadeSemanas ?? 1) * SESSOES_POR_SEMANA;
@@ -67,7 +68,8 @@ export async function calcularProgressoNivel(
     sessoesRealizadas,
     sessoesNecessarias,
     treinosFaltantes: sessoesNecessarias - sessoesRealizadas,
-    progressoPercentual: Math.min(100, Math.round((sessoesNoNivel / sessoesNecessarias) * 100)),
+    // Percentual alinhado às sessões exibidas (teto em sessoesNecessarias).
+    progressoPercentual: Math.round((sessoesRealizadas / sessoesNecessarias) * 100),
     programaConcluido: proximo === null && sessoesNoNivel >= sessoesNecessarias,
   };
 }

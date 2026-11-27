@@ -57,8 +57,9 @@ export const MENSAGENS_LEMBRETE_REPETIDO = [
 ] as const;
 
 /**
- * Item 3 do documento — terceira mensagem do fluxo de finalização antecipada
- * (1% a 49% do treino), exibida quando o participante retorna ao aplicativo.
+ * Pergunta opcional "deseja refazer esse treino?": só para sessões que já
+ * contam (≥50% de conclusão). Abaixo de 50% o refazer é obrigatório (o treino
+ * ativo não avança) e essa opção/card não deve aparecer.
  */
 export const MENSAGEM_PERGUNTA_REFAZER_TREINO =
   'Quando você retornar por aqui, deseja refazer esse treino?';

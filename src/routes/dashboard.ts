@@ -2,11 +2,7 @@ import { Router } from 'express';
 
 import { prisma } from '../prismaClient';
 import { FaseTreino, Sexo, StatusSessao } from '../../generated/prisma/client';
-import {
-  PERCENTUAL_MINIMO_PARA_CONTAR,
-  filtroSessoesQueContam,
-  inicioDaSemana,
-} from '../services/gamificacao';
+import { PERCENTUAL_MINIMO_PARA_CONTAR, inicioDaSemana } from '../services/gamificacao';
 import { calcularProgressaoFase } from '../services/progressaoFase';
 import { classificarFaixaIntensidade, FAIXAS_INTENSIDADE, FaixaIntensidade } from '../services/esforco';
 import { calcularIdade, classificarFaixaEtaria, FAIXAS_ETARIAS, FaixaEtaria } from '../utils/idade';
@@ -220,7 +216,8 @@ function calcularEvolucaoPse(participantes: ParticipanteDashboard[], periodoDias
     const respostasPorSemana: number[][] = inicioSemanas.map(() => []);
     for (const participante of participantesDaFase) {
       for (const sessao of participante.sessoes) {
-        if (typeof sessao.esforcoOmni !== 'number') continue;
+        // Só sessões válidas (≥50%) com OMNI real — sem inventar nem carregar semana vazia.
+        if (!sessaoConta(sessao) || typeof sessao.esforcoOmni !== 'number') continue;
         for (let indice = 0; indice < inicioSemanas.length; indice += 1) {
           const inicioSemana = inicioSemanas[indice];
           const fimSemana = new Date(inicioSemana.getTime() + UMA_SEMANA_MS);
@@ -232,28 +229,20 @@ function calcularEvolucaoPse(participantes: ParticipanteDashboard[], periodoDias
       }
     }
 
-    const mediaGeral = (() => {
-      const todas = respostasPorSemana.flat();
-      return todas.length > 0 ? todas.reduce((s, v) => s + v, 0) / todas.length : 5;
-    })();
-
-    let ultimoValor = mediaGeral;
-    const valores = respostasPorSemana.map((respostas) => {
-      if (respostas.length > 0) {
-        ultimoValor = Number((respostas.reduce((s, v) => s + v, 0) / respostas.length).toFixed(1));
-      }
-      return ultimoValor;
+    const valores: (number | null)[] = respostasPorSemana.map((respostas) => {
+      if (respostas.length === 0) return null;
+      return Number((respostas.reduce((s, v) => s + v, 0) / respostas.length).toFixed(1));
     });
 
     return { fase: FASE_PARA_WEB[fase], valores };
-  }).filter((serie): serie is { fase: Fase; valores: number[] } => serie !== null);
+  }).filter((serie): serie is { fase: Fase; valores: (number | null)[] } => serie !== null);
 
   const leitura = montarLeituraEvolucaoPse(series);
 
   return { semanas, series, leitura };
 }
 
-function montarLeituraEvolucaoPse(series: { fase: Fase; valores: number[] }[]): string {
+function montarLeituraEvolucaoPse(series: { fase: Fase; valores: (number | null)[] }[]): string {
   const ROTULO_FASE: Record<Fase, string> = {
     iniciante: 'Iniciantes',
     intermediario: 'Intermediários',
@@ -261,13 +250,14 @@ function montarLeituraEvolucaoPse(series: { fase: Fase; valores: number[] }[]): 
   };
 
   const candidatos = series
-    .filter((serie) => serie.valores.length >= 2)
-    .map((serie) => ({
-      fase: serie.fase,
-      primeiro: serie.valores[0],
-      ultimo: serie.valores[serie.valores.length - 1],
-      variacao: serie.valores[serie.valores.length - 1] - serie.valores[0],
-    }));
+    .map((serie) => {
+      const valoresReais = serie.valores.filter((v): v is number => typeof v === 'number');
+      if (valoresReais.length < 2) return null;
+      const primeiro = valoresReais[0];
+      const ultimo = valoresReais[valoresReais.length - 1];
+      return { fase: serie.fase, primeiro, ultimo, variacao: ultimo - primeiro };
+    })
+    .filter((c): c is { fase: Fase; primeiro: number; ultimo: number; variacao: number } => c !== null);
 
   if (candidatos.length === 0) {
     return 'Ainda não há respostas de percepção de esforço suficientes no período selecionado.';
@@ -300,7 +290,7 @@ function calcularAlertaEsforco(participantes: ParticipanteDashboard[], periodoIn
 
   for (const participante of participantes) {
     for (const sessao of participante.sessoes) {
-      if (typeof sessao.esforcoOmni !== 'number') continue;
+      if (!sessaoConta(sessao) || typeof sessao.esforcoOmni !== 'number') continue;
       if (sessao.dataInicio < periodoInicio || sessao.dataInicio >= periodoFim) continue;
 
       const faixa = classificarFaixaIntensidade(sessao.esforcoOmni);
@@ -416,7 +406,10 @@ function calcularFasesEsforco(participantes: ParticipanteDashboard[], periodoIni
       const sessoesComResposta = participante.sessoes
         .filter(
           (s) =>
-            typeof s.esforcoOmni === 'number' && s.dataInicio >= periodoInicio && s.dataInicio < periodoFim,
+            sessaoConta(s) &&
+            typeof s.esforcoOmni === 'number' &&
+            s.dataInicio >= periodoInicio &&
+            s.dataInicio < periodoFim,
         )
         .sort((a, b) => b.dataInicio.getTime() - a.dataInicio.getTime());
 
@@ -504,7 +497,13 @@ dashboardRouter.get('/', async (req, res) => {
       distribuicaoIdade: calcularDistribuicaoIdade(participantesFiltrados, agora),
       adesaoPorFaixaEtaria: calcularAdesaoPorFaixaEtaria(participantesFiltrados, periodoInicio, periodoFim, agora),
       fasesEsforco: calcularFasesEsforco(participantesFiltrados, periodoInicio, periodoFim),
-      progressaoFase: calcularProgressaoFase(participantesFiltrados, periodoInicio, periodoFim),
+      progressaoFase: calcularProgressaoFase(
+        participantesFiltrados.map((p) => ({
+          sessoes: p.sessoes.filter(sessaoConta),
+        })),
+        periodoInicio,
+        periodoFim,
+      ),
     });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
