@@ -1,5 +1,2 @@
--- No-op: this migration duplicated 20261006014530_exercicio_table_changes.
--- That migration already removes the obsolete columns and unique index,
--- creates the composite primary key, and configures the cascading foreign key.
--- Keep this directory to preserve migration history across environments.
--- For databases where the original SQL failed, see docs/migration-recovery.md.
+-- Esta alteração já foi aplicada por 20261006014530_exercicio_table_changes.
+-- Mantemos a migration no histórico, mas sem repetir operações destrutivas.

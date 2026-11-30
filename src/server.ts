@@ -14,7 +14,10 @@ import { treinosRouter } from './routes/treinos';
 import { engajamentoRouter } from './routes/engajamento';
 import { exerciciosRouter } from './routes/exercicios';
 import { dashboardRouter } from './routes/dashboard';
-import { recalcularGamificacaoParticipante } from './services/gamificacao';
+import {
+  PERCENTUAL_MINIMO_PARA_CONTAR,
+  recalcularGamificacaoParticipante,
+} from './services/gamificacao';
 import { iniciarAgendadorNotificacoes } from './services/agendadorNotificacoes';
 
 const app = express();
@@ -92,6 +95,13 @@ app.post('/avaliacoes', async (req, res) => {
       return res.status(404).json({ error: 'Sessão não encontrada' });
     }
 
+    // Regra alinhada ao app: OMNI só para treino válido (≥50%). Sessões <50% finalizam sem feedback.
+    if (sessao.percentualConcluido < PERCENTUAL_MINIMO_PARA_CONTAR) {
+      return res.status(400).json({
+        error: `Feedback OMNI só é aceito para sessões com pelo menos ${PERCENTUAL_MINIMO_PARA_CONTAR}% de conclusão.`,
+      });
+    }
+
     const gamificacao = await prisma.$transaction(async (tx) => {
       const statusFinal =
         sessao.status === StatusSessao.INTERROMPIDA ? StatusSessao.INTERROMPIDA : StatusSessao.CONCLUIDA;
@@ -122,6 +132,8 @@ app.post('/avaliacoes', async (req, res) => {
         trofeus: gamificacao.trofeus,
         pontosGanhosSessao: gamificacao.pontosPorSessao.get(sessaoIdNumerico) ?? 0,
       },
+      // O que este treino rendeu (pop-up de prêmios do app). null = a sessão não conta (< 50%).
+      resumoSessao: gamificacao.resumoPorSessao.get(sessaoIdNumerico) ?? null,
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {

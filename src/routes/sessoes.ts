@@ -2,9 +2,12 @@ import { Router } from 'express';
 
 import { prisma } from '../prismaClient';
 import { StatusSessao } from '../../generated/prisma/client';
-import { filtroSessoesQueContam } from '../services/gamificacao';
+import { filtroSessoesQueContam, inicioDaSemana } from '../services/gamificacao';
 
 export const sessoesRouter = Router();
+
+/** Mesmo limite usado em engajamento/participantes (meta semanal). */
+const SESSOES_POR_SEMANA = 3;
 
 /**
  * Mensagem devolvida quando o participante tenta iniciar um 2º treino no
@@ -16,6 +19,13 @@ export const sessoesRouter = Router();
 export const MENSAGEM_TREINO_JA_REALIZADO_HOJE =
   'Você já completou o treino de hoje! Parabéns pela sua dedicação e cuidado com a saúde. Descanse bem, te espero amanhã para o próximo treino!';
 
+/**
+ * Mensagem quando o participante já atingiu a meta de 3 treinos na semana.
+ * Alinhada às mensagens de entrada da tela inicial (próximo treino na segunda).
+ */
+export const MENSAGEM_LIMITE_TREINOS_SEMANA =
+  'Você já realizou os 3 treinos desta semana! Parabéns pela dedicação. Seu próximo treino estará disponível na segunda-feira.';
+
 sessoesRouter.post('/', async (req, res) => {
   try {
     const { treinoId, participanteId } = req.body as { treinoId: number; participanteId: number };
@@ -23,18 +33,33 @@ sessoesRouter.post('/', async (req, res) => {
     const agora = new Date();
     const inicioHoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
     const inicioAmanha = new Date(inicioHoje.getTime() + 24 * 60 * 60 * 1000);
+    const inicioSemana = inicioDaSemana(agora);
 
-    const jaTreinouHoje = await prisma.sessaoTreino.findFirst({
-      where: {
-        participanteId,
-        ...filtroSessoesQueContam,
-        dataInicio: { gte: inicioHoje, lt: inicioAmanha },
-      },
-      select: { id: true },
-    });
+    const [jaTreinouHoje, treinosNaSemana] = await Promise.all([
+      prisma.sessaoTreino.findFirst({
+        where: {
+          participanteId,
+          ...filtroSessoesQueContam,
+          dataInicio: { gte: inicioHoje, lt: inicioAmanha },
+        },
+        select: { id: true },
+      }),
+      prisma.sessaoTreino.count({
+        where: {
+          participanteId,
+          ...filtroSessoesQueContam,
+          dataInicio: { gte: inicioSemana },
+        },
+      }),
+    ]);
 
     if (jaTreinouHoje) {
       res.status(409).json({ error: MENSAGEM_TREINO_JA_REALIZADO_HOJE });
+      return;
+    }
+
+    if (treinosNaSemana >= SESSOES_POR_SEMANA) {
+      res.status(409).json({ error: MENSAGEM_LIMITE_TREINOS_SEMANA });
       return;
     }
 
@@ -126,16 +151,24 @@ sessoesRouter.patch('/:sessaoId/finalizar', async (req, res) => {
 });
 
 /**
- * Marca que a pergunta "Quando você retornar por aqui, deseja refazer esse
- * treino?" (item 3 do documento de mensagens) já foi exibida para essa sessão,
- * para não repetir em todo login — independentemente da resposta (sim ou não).
+ * Registra a resposta da opção opcional "deseja refazer esse treino?" (≥50%).
+ * Body: { desejaRefazer: boolean }
+ *  - true  → mantém o mesmo treino na fila (próxima sessão disponível = este)
+ *  - false → avança a sequência A→B→C
+ * Também marca perguntaRefazerExibida para não repetir o modal.
  */
 sessoesRouter.patch('/:sessaoId/pergunta-refazer', async (req, res) => {
   try {
     const sessaoId = Number(req.params.sessaoId);
+    const { desejaRefazer } = req.body as { desejaRefazer?: unknown };
 
     if (!Number.isInteger(sessaoId) || sessaoId <= 0) {
       res.status(400).json({ error: 'sessaoId inválido' });
+      return;
+    }
+
+    if (typeof desejaRefazer !== 'boolean') {
+      res.status(400).json({ error: 'desejaRefazer (boolean) é obrigatório' });
       return;
     }
 
@@ -147,7 +180,10 @@ sessoesRouter.patch('/:sessaoId/pergunta-refazer', async (req, res) => {
 
     await prisma.sessaoTreino.update({
       where: { id: sessaoId },
-      data: { perguntaRefazerExibida: true },
+      data: {
+        perguntaRefazerExibida: true,
+        desejaRefazer,
+      },
     });
 
     res.status(204).end();

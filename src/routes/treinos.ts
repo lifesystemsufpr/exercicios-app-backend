@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 
 import { prisma } from '../prismaClient';
 import { Prisma, FaseTreino } from '../../generated/prisma/client';
+import { selecionarTreinoAtivoDoParticipante, proximaOrdemTreino } from '../services/treinoAtivo';
 import {
   calcularDuracaoEstimadaMinutos,
   duracaoSerieSegundos,
@@ -11,6 +12,57 @@ import {
 } from '../utils/treino';
 
 export const treinosRouter = Router();
+
+function formatarTreinoExecucao(treino: {
+  id: number;
+  nome: string;
+  instrucao: string;
+  fase: FaseTreino;
+  nivel: number;
+  ordem: number;
+  duracaoEstimadaMinutos: number;
+  exercicios: Array<{
+    exercicioId: number;
+    ordem: number;
+    series: number;
+    descansoSegundos: number;
+    descansoTransicaoSegundos: number;
+    multiplicadorVelocidade: number;
+    velocidadeExecucao: number;
+    exercicio: {
+      id: number;
+      nome: string;
+      videoUrl: string;
+      instrucao: string[];
+    };
+  }>;
+}) {
+  return {
+    id: treino.id,
+    nome: treino.nome,
+    instrucao: treino.instrucao,
+    fase: treino.fase,
+    nivel: treino.nivel,
+    ordem: treino.ordem,
+    duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
+    itens: treino.exercicios.map((te) => ({
+      exercicioId: te.exercicioId,
+      ordem: te.ordem,
+      series: te.series,
+      descansoSegundos: te.descansoSegundos,
+      descansoTransicaoSegundos: te.descansoTransicaoSegundos,
+      multiplicadorVelocidade: te.multiplicadorVelocidade,
+      velocidadeExecucao: te.velocidadeExecucao,
+      duracaoEstimadaSegundos: duracaoSerieSegundos(te.multiplicadorVelocidade),
+      exercicio: {
+        id: te.exercicio.id,
+        nome: te.exercicio.nome,
+        videoUrl: te.exercicio.videoUrl,
+        instrucao: te.exercicio.instrucao,
+      },
+    })),
+  };
+}
 
 treinosRouter.get('/participante/:participanteId/ativo', async (req, res) => {
   try {
@@ -31,50 +83,17 @@ treinosRouter.get('/participante/:participanteId/ativo', async (req, res) => {
       return;
     }
 
-    const treino = await prisma.treino.findFirst({
-      where: {
-        ativo: true,
-        fase: participante.perfil?.faseAtual ?? FaseTreino.INICIANTE,
-        nivel: participante.perfil?.nivelAtual ?? 1,
-      },
-      include: {
-        exercicios: {
-          include: { exercicio: true },
-          orderBy: { ordem: 'asc' },
-        },
-      },
-      orderBy: { nivel: 'asc' },
-    });
+    const fase = participante.perfil?.faseAtual ?? FaseTreino.INICIANTE;
+    const nivel = participante.perfil?.nivelAtual ?? 1;
+
+    const treino = await selecionarTreinoAtivoDoParticipante(fase, nivel, participanteId);
 
     if (!treino) {
       res.status(404).json({ error: 'Nenhum treino ativo encontrado para a fase do participante' });
       return;
     }
 
-    res.json({
-      id: treino.id,
-      nome: treino.nome,
-      instrucao: treino.instrucao,
-      fase: treino.fase,
-      nivel: treino.nivel,
-      duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
-      itens: treino.exercicios.map((te) => ({
-        exercicioId: te.exercicioId,
-        ordem: te.ordem,
-        series: te.series,
-        descansoSegundos: te.descansoSegundos,
-        descansoTransicaoSegundos: te.descansoTransicaoSegundos,
-        multiplicadorVelocidade: te.multiplicadorVelocidade,
-        velocidadeExecucao: te.velocidadeExecucao,
-        duracaoEstimadaSegundos: duracaoSerieSegundos(te.multiplicadorVelocidade),
-        exercicio: {
-          id: te.exercicio.id,
-          nome: te.exercicio.nome,
-          videoUrl: te.exercicio.videoUrl,
-          instrucao: te.exercicio.instrucao,
-        },
-      })),
-    });
+    res.json(formatarTreinoExecucao(treino));
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
   }
@@ -99,30 +118,7 @@ treinosRouter.get('/:treinoId/execucao', async (req, res) => {
       return;
     }
 
-    res.json({
-      id: treino.id,
-      nome: treino.nome,
-      instrucao: treino.instrucao,
-      fase: treino.fase,
-      nivel: treino.nivel,
-      duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
-      itens: treino.exercicios.map((te) => ({
-        exercicioId: te.exercicioId,
-        ordem: te.ordem,
-        series: te.series,
-        descansoSegundos: te.descansoSegundos,
-        descansoTransicaoSegundos: te.descansoTransicaoSegundos,
-        multiplicadorVelocidade: te.multiplicadorVelocidade,
-        velocidadeExecucao: te.velocidadeExecucao,
-        duracaoEstimadaSegundos: duracaoSerieSegundos(te.multiplicadorVelocidade),
-        exercicio: {
-          id: te.exercicio.id,
-          nome: te.exercicio.nome,
-          videoUrl: te.exercicio.videoUrl,
-          instrucao: te.exercicio.instrucao,
-        },
-      })),
-    });
+    res.json(formatarTreinoExecucao(treino));
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
   }
@@ -153,6 +149,9 @@ type TreinoEntradaValidada = {
   fase: FaseTreino;
   nivel: number;
   quantidadeSemanas: number;
+  /** Se omitido na criação, o backend atribui max(ordem)+1 na fase+nível. */
+  ordem?: number;
+  ativo?: boolean;
   exercicios: ItemTreinoExercicioEntrada[];
 };
 
@@ -175,7 +174,10 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
     return { erro: 'Corpo da requisição inválido.' };
   }
 
-  const { nome, instrucao, fase, nivel, quantidadeSemanas, exercicios } = body as Record<string, unknown>;
+  const { nome, instrucao, fase, nivel, quantidadeSemanas, ordem, ativo, exercicios } = body as Record<
+    string,
+    unknown
+  >;
 
   if (typeof nome !== 'string' || !nome.trim()) {
     return { erro: "O campo 'nome' é obrigatório." };
@@ -200,6 +202,14 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
 
   if (!ehInteiro(quantidadeSemanas) || quantidadeSemanas <= 0) {
     return { erro: "O campo 'quantidadeSemanas' é obrigatório e deve ser um número inteiro maior que zero." };
+  }
+
+  if (ordem !== undefined && (!ehInteiro(ordem) || ordem <= 0)) {
+    return { erro: "O campo 'ordem' deve ser um número inteiro maior que zero." };
+  }
+
+  if (ativo !== undefined && typeof ativo !== 'boolean') {
+    return { erro: "O campo 'ativo' deve ser um boolean." };
   }
 
   if (!Array.isArray(exercicios) || exercicios.length < 1) {
@@ -293,6 +303,8 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
       fase: faseEnum,
       nivel,
       quantidadeSemanas,
+      ...(ehInteiro(ordem) ? { ordem } : {}),
+      ...(typeof ativo === 'boolean' ? { ativo } : {}),
       exercicios: itensValidados,
     },
   };
@@ -314,18 +326,22 @@ function formatarTreinoDetalhado(treino: TreinoComExercicios) {
     instrucao: treino.instrucao,
     fase: faseParaLabel(treino.fase),
     nivel: treino.nivel,
+    ordem: treino.ordem,
+    ativo: treino.ativo,
     quantidadeSemanas: treino.quantidadeSemanas,
     duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
-    exercicios: treino.exercicios.map((item) => ({
-      exercicioId: item.exercicioId,
-      ordem: item.ordem,
-      series: item.series,
-      descansoSegundos: item.descansoSegundos,
-      descansoTransicaoSegundos: item.descansoTransicaoSegundos,
-      multiplicadorVelocidade: item.multiplicadorVelocidade,
-      velocidadeExecucao: item.velocidadeExecucao,
-      duracaoEstimadaSegundos: duracaoSerieSegundos(item.multiplicadorVelocidade),
-    })),
+    exercicios: [...treino.exercicios]
+      .sort((a, b) => a.ordem - b.ordem || a.id - b.id)
+      .map((item) => ({
+        exercicioId: item.exercicioId,
+        ordem: item.ordem,
+        series: item.series,
+        descansoSegundos: item.descansoSegundos,
+        descansoTransicaoSegundos: item.descansoTransicaoSegundos,
+        multiplicadorVelocidade: item.multiplicadorVelocidade,
+        velocidadeExecucao: item.velocidadeExecucao,
+        duracaoEstimadaSegundos: duracaoSerieSegundos(item.multiplicadorVelocidade),
+      })),
   };
 }
 
@@ -355,7 +371,7 @@ treinosRouter.get('/', async (req, res) => {
         fase: faseEnum,
       },
       include: { _count: { select: { exercicios: true } } },
-      orderBy: { id: 'asc' },
+      orderBy: [{ fase: 'asc' }, { nivel: 'asc' }, { ordem: 'asc' }, { id: 'asc' }],
     });
 
     res.json(
@@ -364,6 +380,8 @@ treinosRouter.get('/', async (req, res) => {
         nome: treino.nome,
         fase: faseParaLabel(treino.fase),
         nivel: treino.nivel,
+        ordem: treino.ordem,
+        ativo: treino.ativo,
         quantidadeSemanas: treino.quantidadeSemanas,
         duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
         quantidadeExercicios: treino._count.exercicios,
@@ -384,7 +402,7 @@ treinosRouter.get('/:id', async (req, res) => {
 
     const treino = await prisma.treino.findUnique({
       where: { id },
-      include: { exercicios: { orderBy: { id: 'asc' } } },
+      include: { exercicios: { orderBy: { ordem: 'asc' } } },
     });
 
     if (!treino) {
@@ -414,6 +432,7 @@ treinosRouter.post('/', async (req, res) => {
     }
 
     const duracaoEstimadaMinutos = calcularDuracaoEstimadaMinutos(dados.exercicios);
+    const ordem = dados.ordem ?? (await proximaOrdemTreino(dados.fase, dados.nivel));
 
     const treinoCriado = await prisma.treino.create({
       data: {
@@ -421,11 +440,13 @@ treinosRouter.post('/', async (req, res) => {
         instrucao: dados.instrucao,
         fase: dados.fase,
         nivel: dados.nivel,
+        ordem,
+        ativo: dados.ativo ?? true,
         quantidadeSemanas: dados.quantidadeSemanas,
         duracaoEstimadaMinutos,
         exercicios: { create: dados.exercicios },
       },
-      include: { exercicios: { orderBy: { id: 'asc' } } },
+      include: { exercicios: { orderBy: { ordem: 'asc' } } },
     });
 
     res.status(201).json(formatarTreinoDetalhado(treinoCriado));
@@ -470,6 +491,8 @@ treinosRouter.put('/:id', async (req, res) => {
         instrucao: dados.instrucao,
         fase: dados.fase,
         nivel: dados.nivel,
+        ordem: dados.ordem ?? treinoExistente.ordem,
+        ...(typeof dados.ativo === 'boolean' ? { ativo: dados.ativo } : {}),
         quantidadeSemanas: dados.quantidadeSemanas,
         duracaoEstimadaMinutos,
         exercicios: {
@@ -477,7 +500,7 @@ treinosRouter.put('/:id', async (req, res) => {
           create: dados.exercicios,
         },
       },
-      include: { exercicios: { orderBy: { id: 'asc' } } },
+      include: { exercicios: { orderBy: { ordem: 'asc' } } },
     });
 
     res.json(formatarTreinoDetalhado(treinoAtualizado));

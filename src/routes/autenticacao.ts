@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { prisma } from '../prismaClient';
 import { TipoUsuario } from '../../generated/prisma/client';
+import { mesmasDatasCivis, parseDataNascimento } from '../utils/dataNascimento';
 import { gerarHashSenha, senhaAtendeRegra, senhaEstaComHash, verificarSenha } from '../utils/senha';
 import { extrairTokenBearer, gerarTokenSessao, hashTokenSessao } from '../utils/tokenSessao';
 
 export const autenticacaoRouter = Router();
 
 const MENSAGEM_REGRA_SENHA = 'A senha deve ter pelo menos 8 caracteres, com letras e números';
+/** Mensagem genérica: não revela se o CPF existe ou se a data está errada. */
+const MENSAGEM_DADOS_NAO_CONFEREM = 'Os dados informados não conferem';
 
 autenticacaoRouter.post('/login', async (req, res) => {
   try {
@@ -54,10 +57,22 @@ autenticacaoRouter.post('/login', async (req, res) => {
 
 autenticacaoRouter.patch('/senha', async (req, res) => {
   try {
-    const { cpf, novaSenha } = req.body as { cpf?: string; novaSenha?: string };
+    const { cpf, novaSenha, dataNascimento } = req.body as {
+      cpf?: string;
+      novaSenha?: string;
+      dataNascimento?: unknown;
+    };
 
     if (!cpf || typeof cpf !== 'string' || !cpf.trim()) {
       return res.status(400).json({ error: 'CPF é obrigatório' });
+    }
+
+    const dataNascimentoParseada = parseDataNascimento(dataNascimento);
+    if (dataNascimentoParseada === undefined) {
+      return res.status(400).json({ error: 'Data de nascimento é obrigatória' });
+    }
+    if (dataNascimentoParseada === null) {
+      return res.status(400).json({ error: 'Data de nascimento inválida' });
     }
 
     if (!novaSenha || typeof novaSenha !== 'string' || !novaSenha.trim()) {
@@ -74,8 +89,14 @@ autenticacaoRouter.patch('/senha', async (req, res) => {
       where: { cpf: cpfNormalizado },
     });
 
-    if (!participante) {
-      return res.status(404).json({ error: 'CPF não encontrado' });
+    // Mesma resposta se CPF inexistente, sem data cadastrada ou data divergente —
+    // evita enumeração de participantes.
+    if (
+      !participante ||
+      !participante.dataNascimento ||
+      !mesmasDatasCivis(participante.dataNascimento, dataNascimentoParseada)
+    ) {
+      return res.status(401).json({ error: MENSAGEM_DADOS_NAO_CONFEREM });
     }
 
     await prisma.participante.update({
