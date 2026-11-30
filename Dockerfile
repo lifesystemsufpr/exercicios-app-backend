@@ -12,6 +12,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist/src ./src
 COPY --from=build --chown=node:node /app/dist/generated ./generated
 COPY --from=build --chown=node:node /app/prisma ./prisma
+COPY --from=build --chown=node:node /app/scripts ./scripts
 COPY --from=build --chown=node:node /app/package.json /app/prisma.config.ts /app/tsconfig.json ./
 RUN mkdir -p uploads/videos && chown -R node:node uploads
 USER node

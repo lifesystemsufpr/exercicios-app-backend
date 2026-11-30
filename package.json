@@ -11,7 +11,8 @@
     "prisma:generate": "prisma generate",
     "typecheck": "tsc --noEmit",
     "build": "prisma generate && tsc",
-    "migrate:deploy": "prisma migrate deploy"
+    "migrate:deploy": "prisma migrate deploy",
+    "db:check": "node scripts/check-database.cjs"
   },
   "repository": {
     "type": "git",
