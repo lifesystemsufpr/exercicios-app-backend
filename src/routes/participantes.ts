@@ -12,6 +12,7 @@ import {
   filtroSessoesQueContam,
   inicioDaSemana,
   PERCENTUAL_MINIMO_PARA_CONTAR,
+  recalcularGamificacaoParticipante,
 } from '../services/gamificacao';
 import { MENSAGEM_PERGUNTA_REFAZER_TREINO } from '../services/mensagens';
 import { tokenPushValido } from '../services/pushNotifications';
@@ -45,6 +46,26 @@ function parseSexo(valor: unknown): Sexo | null | undefined {
   return null;
 }
 
+/**
+ * Fase inicial escolhida pelo administrador. `undefined` quando não foi enviada
+ * (cadastro usa INICIANTE; edição mantém a atual) e `null` quando o valor é inválido.
+ */
+function parseFaseInicial(valor: unknown): FaseTreino | null | undefined {
+  if (valor === undefined || valor === null || valor === '') {
+    return undefined;
+  }
+  if (
+    valor === FaseTreino.INICIANTE ||
+    valor === FaseTreino.INTERMEDIARIO ||
+    valor === FaseTreino.AVANCADO
+  ) {
+    return valor;
+  }
+  return null;
+}
+
+const MENSAGEM_FASE_INVALIDA = 'faseInicial deve ser "INICIANTE", "INTERMEDIARIO" ou "AVANCADO"';
+
 // Listagem para pesquisador e administrador: nomes e dados demográficos.
 participantesRouter.get('/', async (_req, res) => {
   try {
@@ -56,6 +77,8 @@ participantesRouter.get('/', async (_req, res) => {
         dataAdesao: true,
         dataNascimento: true,
         sexo: true,
+        faseInicial: true,
+        perfil: { select: { faseAtual: true } },
         usuario: { select: { id: true, nome: true, email: true } },
       },
     });
@@ -70,6 +93,9 @@ participantesRouter.get('/', async (_req, res) => {
         dataAdesao: participante.dataAdesao,
         dataNascimento: formatarDataNascimento(participante.dataNascimento),
         sexo: participante.sexo,
+        faseInicial: participante.faseInicial,
+        // Sem perfil (ainda não escolheu o avatar), ele está na fase inicial.
+        faseAtual: participante.perfil?.faseAtual ?? participante.faseInicial,
       })),
     );
   } catch (error) {
@@ -82,13 +108,14 @@ participantesRouter.get('/', async (_req, res) => {
 // Cadastro de participante feito pelo administrador na área web. O participante
 // entra no aplicativo com o CPF e a senha definidos aqui.
 participantesRouter.post('/', exigirAdmin, async (req, res) => {
-  const { nome, cpf, email, senha, dataNascimento, sexo } = req.body as {
+  const { nome, cpf, email, senha, dataNascimento, sexo, faseInicial } = req.body as {
     nome?: unknown;
     cpf?: unknown;
     email?: unknown;
     senha?: unknown;
     dataNascimento?: unknown;
     sexo?: unknown;
+    faseInicial?: unknown;
   };
 
   if (!textoPreenchido(nome)) {
@@ -136,6 +163,12 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'sexo deve ser "FEMININO" ou "MASCULINO"' });
   }
 
+  // Opcional na API (padrão: Iniciante, como era antes); o painel sempre envia.
+  const faseInicialParseada = parseFaseInicial(faseInicial);
+  if (faseInicialParseada === null) {
+    return res.status(400).json({ error: MENSAGEM_FASE_INVALIDA });
+  }
+
   const cpfNormalizado = cpf.replace(/\D/g, '');
   const emailNormalizado = emailValidado.email;
 
@@ -166,6 +199,7 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
             senha: await gerarHashSenha(senha),
             dataNascimento: dataNascimentoParseada,
             sexo: sexoParseado,
+            faseInicial: faseInicialParseada ?? FaseTreino.INICIANTE,
           },
         },
       },
@@ -181,6 +215,7 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
       dataAdesao: usuario.participante!.dataAdesao,
       dataNascimento: formatarDataNascimento(usuario.participante!.dataNascimento),
       sexo: usuario.participante!.sexo,
+      faseInicial: usuario.participante!.faseInicial,
     });
   } catch (error) {
     // Corrida entre a verificação acima e o insert: outro cadastro usou o mesmo dado.
@@ -201,13 +236,14 @@ participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'participanteId inválido' });
   }
 
-  const { nome, cpf, email, senha, dataNascimento, sexo } = req.body as {
+  const { nome, cpf, email, senha, dataNascimento, sexo, faseInicial } = req.body as {
     nome?: unknown;
     cpf?: unknown;
     email?: unknown;
     senha?: unknown;
     dataNascimento?: unknown;
     sexo?: unknown;
+    faseInicial?: unknown;
   };
 
   if (!textoPreenchido(nome)) {
@@ -245,13 +281,19 @@ participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'A senha deve ter pelo menos 8 caracteres, com letras e números' });
   }
 
+  // Se não for enviada, a fase inicial atual é mantida.
+  const faseInicialParseada = parseFaseInicial(faseInicial);
+  if (faseInicialParseada === null) {
+    return res.status(400).json({ error: MENSAGEM_FASE_INVALIDA });
+  }
+
   const cpfNormalizado = cpf.replace(/\D/g, '');
   const emailNormalizado = emailValidadoEdicao.email;
 
   try {
     const participante = await prisma.participante.findUnique({
       where: { id: participanteId },
-      select: { id: true, usuarioId: true },
+      select: { id: true, usuarioId: true, faseInicial: true, perfil: { select: { faseAtual: true } } },
     });
     if (!participante) {
       return res.status(404).json({ error: 'Participante não encontrado' });
@@ -278,32 +320,57 @@ participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
       return res.status(409).json({ error: 'Já existe um usuário cadastrado com este email' });
     }
 
-    const atualizado = await prisma.usuario.update({
-      where: { id: participante.usuarioId },
-      data: {
-        nome: nome.trim(),
-        email: emailNormalizado,
-        participante: {
-          update: {
-            cpf: cpfNormalizado,
-            dataNascimento: dataNascimentoParseada,
-            sexo: sexoParseado,
-            ...(atualizarSenha ? { senha: await gerarHashSenha(senha) } : {}),
+    const novaSenhaHash = atualizarSenha ? await gerarHashSenha(senha) : null;
+    const faseInicialMudou =
+      faseInicialParseada !== undefined && faseInicialParseada !== participante.faseInicial;
+
+    const atualizado = await prisma.$transaction(async (tx) => {
+      const usuarioAtualizado = await tx.usuario.update({
+        where: { id: participante.usuarioId },
+        data: {
+          nome: nome.trim(),
+          email: emailNormalizado,
+          participante: {
+            update: {
+              cpf: cpfNormalizado,
+              dataNascimento: dataNascimentoParseada,
+              sexo: sexoParseado,
+              ...(faseInicialParseada !== undefined ? { faseInicial: faseInicialParseada } : {}),
+              ...(novaSenhaHash ? { senha: novaSenhaHash } : {}),
+            },
           },
         },
-      },
-      include: { participante: true },
+        include: { participante: true },
+      });
+
+      // A fase atual é calculada a partir da fase inicial + treinos concluídos:
+      // ao mudar a fase inicial, recalcula o perfil. Sem perfil (ainda não
+      // escolheu o avatar) não há o que recalcular — ele é criado já na fase
+      // inicial quando o participante escolher o avatar.
+      if (faseInicialMudou && participante.perfil) {
+        const perfilRecalculado = await recalcularGamificacaoParticipante(tx, participanteId);
+        return { usuarioAtualizado, faseAtual: perfilRecalculado.faseAtual };
+      }
+
+      return {
+        usuarioAtualizado,
+        faseAtual: participante.perfil?.faseAtual ?? usuarioAtualizado.participante!.faseInicial,
+      };
     });
 
+    const { usuarioAtualizado: usuario, faseAtual } = atualizado;
+
     return res.json({
-      participanteId: atualizado.participante!.id,
-      usuarioId: atualizado.id,
-      nome: atualizado.nome,
-      email: atualizado.email,
-      cpf: atualizado.participante!.cpf,
-      dataAdesao: atualizado.participante!.dataAdesao,
-      dataNascimento: formatarDataNascimento(atualizado.participante!.dataNascimento),
-      sexo: atualizado.participante!.sexo,
+      participanteId: usuario.participante!.id,
+      usuarioId: usuario.id,
+      nome: usuario.nome,
+      email: usuario.email,
+      cpf: usuario.participante!.cpf,
+      dataAdesao: usuario.participante!.dataAdesao,
+      dataNascimento: formatarDataNascimento(usuario.participante!.dataNascimento),
+      sexo: usuario.participante!.sexo,
+      faseInicial: usuario.participante!.faseInicial,
+      faseAtual,
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -339,7 +406,7 @@ participantesRouter.get('/:participanteId/perfil', async (req, res) => {
       return res.status(404).json({ error: 'Participante não encontrado' });
     }
 
-    const faseAtual = participante.perfil?.faseAtual ?? FaseTreino.INICIANTE;
+    const faseAtual = participante.perfil?.faseAtual ?? participante.faseInicial;
     const nivelAtual = participante.perfil?.nivelAtual ?? 1;
     const totalTreinosConcluidos = participante.sessoes.length;
     // Mesmo cálculo da tela de ranking (regra por nível: 18 ou 24 treinos, ou OMNI).
@@ -542,6 +609,14 @@ participantesRouter.patch('/:participanteId/avatar', async (req, res) => {
   const nomeFinal = typeof nomeAvatar === 'string' ? nomeAvatar.trim() || null : null;
 
   try {
+    const participante = await prisma.participante.findUnique({
+      where: { id: participanteId },
+      select: { faseInicial: true },
+    });
+    if (!participante) {
+      return res.status(404).json({ error: 'Participante não encontrado' });
+    }
+
     const perfil = await prisma.perfilGamificado.upsert({
       where: { participanteId },
       update: {
@@ -552,6 +627,8 @@ participantesRouter.patch('/:participanteId/avatar', async (req, res) => {
         participanteId,
         avatarGenero: avatarGenero as GeneroAvatar,
         nomeAvatar: nomeFinal,
+        // O participante começa na fase escolhida pelo administrador no cadastro.
+        faseAtual: participante.faseInicial,
       },
     });
 
