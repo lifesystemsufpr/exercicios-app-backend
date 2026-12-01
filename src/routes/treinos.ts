@@ -34,7 +34,7 @@ treinosRouter.get('/participante/:participanteId/ativo', async (req, res) => {
     const treino = await prisma.treino.findFirst({
       where: {
         ativo: true,
-        fase: participante.perfil?.faseAtual ?? FaseTreino.INICIANTE,
+        fase: participante.perfil?.faseAtual ?? participante.faseInicial,
         nivel: participante.perfil?.nivelAtual ?? 1,
       },
       include: {
