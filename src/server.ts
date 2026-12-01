@@ -2,8 +2,8 @@ import 'dotenv/config';
 import path from 'path';
 import express from 'express';
 import cors from 'cors';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient, Prisma, StatusSessao } from '../generated/prisma/client';
+import { Prisma, StatusSessao } from '../generated/prisma/client';
+import { prisma } from './prismaClient';
 
 import { autenticacaoRouter } from './routes/autenticacao';
 import { participantesRouter } from './routes/participantes';
@@ -14,12 +14,13 @@ import { treinosRouter } from './routes/treinos';
 import { engajamentoRouter } from './routes/engajamento';
 import { exerciciosRouter } from './routes/exercicios';
 import { dashboardRouter } from './routes/dashboard';
-import { recalcularGamificacaoParticipante } from './services/gamificacao';
+import {
+  PERCENTUAL_MINIMO_PARA_CONTAR,
+  recalcularGamificacaoParticipante,
+} from './services/gamificacao';
 import { iniciarAgendadorNotificacoes } from './services/agendadorNotificacoes';
 
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const app = express();
-const prisma = new PrismaClient({ adapter });
 
 const origensPermitidas = [
   'http://localhost:5173',
@@ -92,6 +93,13 @@ app.post('/avaliacoes', async (req, res) => {
 
     if (!sessao) {
       return res.status(404).json({ error: 'Sessão não encontrada' });
+    }
+
+    // Regra alinhada ao app: OMNI só para treino válido (≥50%). Sessões <50% finalizam sem feedback.
+    if (sessao.percentualConcluido < PERCENTUAL_MINIMO_PARA_CONTAR) {
+      return res.status(400).json({
+        error: `Feedback OMNI só é aceito para sessões com pelo menos ${PERCENTUAL_MINIMO_PARA_CONTAR}% de conclusão.`,
+      });
     }
 
     const gamificacao = await prisma.$transaction(async (tx) => {

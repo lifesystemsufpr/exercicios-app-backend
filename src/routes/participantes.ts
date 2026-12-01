@@ -4,11 +4,14 @@ import { exigirAdmin } from '../middlewares/exigirAdmin';
 import { prisma } from '../prismaClient';
 import { FaseTreino, GeneroAvatar, Prisma, Sexo, StatusSessao, TipoUsuario } from '../../generated/prisma/client';
 import { cpfValido } from '../utils/cpf';
+import { formatarDataNascimento, parseDataNascimento } from '../utils/dataNascimento';
+import { validarEmail } from '../utils/email';
 import { gerarHashSenha, senhaAtendeRegra } from '../utils/senha';
 import { faseParaLabel } from '../utils/treino';
 import {
   filtroSessoesQueContam,
   inicioDaSemana,
+  PERCENTUAL_MINIMO_PARA_CONTAR,
   recalcularGamificacaoParticipante,
 } from '../services/gamificacao';
 import { MENSAGEM_PERGUNTA_REFAZER_TREINO } from '../services/mensagens';
@@ -19,11 +22,6 @@ export const participantesRouter = Router();
 
 /** Mesmo limite usado em src/routes/engajamento.ts (3 sessões contam por semana). */
 const SESSOES_POR_SEMANA = 3;
-/** Sessão interrompida com menos de 50% é considerada "pouco treino" (item 3 do doc de mensagens). */
-const PERCENTUAL_MAXIMO_POUCO_TREINO = 50;
-
-const FORMATO_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const FORMATO_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Resumo do treino feito num dia específico — usado no card "Treino realizado" da tela Início, que só aparece quando o participante toca num dia marcado no calendário. */
 interface TreinoResumoDoDia {
@@ -36,32 +34,6 @@ interface TreinoResumoDoDia {
 
 function textoPreenchido(valor: unknown): valor is string {
   return typeof valor === 'string' && valor.trim().length > 0;
-}
-
-/**
- * Converte "YYYY-MM-DD" (formato de <input type="date">) em Date UTC à meia-noite,
- * validando que é uma data real (não aceita "2024-02-31", por exemplo) e que não
- * está no futuro.
- */
-function parseDataNascimento(valor: unknown): Date | null | undefined {
-  if (typeof valor !== 'string' || !valor.trim()) {
-    return undefined;
-  }
-
-  if (!FORMATO_DATA.test(valor)) {
-    return null;
-  }
-
-  const [ano, mes, dia] = valor.split('-').map(Number);
-  const data = new Date(Date.UTC(ano, mes - 1, dia));
-  const dataValida =
-    data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia;
-
-  if (!dataValida || data.getTime() > Date.now()) {
-    return null;
-  }
-
-  return data;
 }
 
 function parseSexo(valor: unknown): Sexo | null | undefined {
@@ -93,13 +65,6 @@ function parseFaseInicial(valor: unknown): FaseTreino | null | undefined {
 }
 
 const MENSAGEM_FASE_INVALIDA = 'faseInicial deve ser "INICIANTE", "INTERMEDIARIO" ou "AVANCADO"';
-
-function formatarDataNascimento(valor: Date | null): string | null {
-  if (!valor) {
-    return null;
-  }
-  return valor.toISOString().slice(0, 10);
-}
 
 // Listagem para pesquisador e administrador: nomes e dados demográficos.
 participantesRouter.get('/', async (_req, res) => {
@@ -166,8 +131,9 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Informe um CPF válido' });
   }
 
-  if (!textoPreenchido(email) || !FORMATO_EMAIL.test(email.trim())) {
-    return res.status(400).json({ error: 'Informe um email válido' });
+  const emailValidado = validarEmail(email);
+  if (!emailValidado.ok) {
+    return res.status(400).json({ error: emailValidado.erro });
   }
 
   if (!textoPreenchido(senha)) {
@@ -204,7 +170,7 @@ participantesRouter.post('/', exigirAdmin, async (req, res) => {
   }
 
   const cpfNormalizado = cpf.replace(/\D/g, '');
-  const emailNormalizado = email.trim().toLowerCase();
+  const emailNormalizado = emailValidado.email;
 
   try {
     const [cpfEmUso, emailEmUso] = await Promise.all([
@@ -289,8 +255,9 @@ participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
   if (!textoPreenchido(cpf) || !cpfValido(cpf)) {
     return res.status(400).json({ error: 'Informe um CPF válido' });
   }
-  if (!textoPreenchido(email) || !FORMATO_EMAIL.test(email.trim())) {
-    return res.status(400).json({ error: 'Informe um email válido' });
+  const emailValidadoEdicao = validarEmail(email);
+  if (!emailValidadoEdicao.ok) {
+    return res.status(400).json({ error: emailValidadoEdicao.erro });
   }
 
   const dataNascimentoParseada = parseDataNascimento(dataNascimento);
@@ -321,7 +288,7 @@ participantesRouter.patch('/:participanteId', exigirAdmin, async (req, res) => {
   }
 
   const cpfNormalizado = cpf.replace(/\D/g, '');
-  const emailNormalizado = email.trim().toLowerCase();
+  const emailNormalizado = emailValidadoEdicao.email;
 
   try {
     const participante = await prisma.participante.findUnique({
@@ -530,10 +497,9 @@ participantesRouter.get('/:participanteId/inicio', async (req, res) => {
         prisma.sessaoTreino.count({
           where: { participanteId, ...filtroSessoesQueContam, dataInicio: { gte: inicioSemana } },
         }),
-        // Pergunta "deseja refazer esse treino?" (item 3 do doc de mensagens): só aparece
-        // quando a sessão MAIS RECENTE (contando ou não) ficou entre 1% e 49% e ainda
-        // não foi exibida. Se depois dela o participante já treinou de novo, não faz
-        // sentido perguntar sobre uma sessão antiga.
+        // Opção "Refazer treino": só para a sessão MAIS RECENTE com ≥50% (já conta)
+        // e ainda não exibida. Abaixo de 50% o refazer é obrigatório (treino ativo
+        // não avança) — sem card opcional. Se já treinou de novo depois, não pergunta.
         prisma.sessaoTreino.findFirst({
           where: { participanteId },
           orderBy: { dataInicio: 'desc' },
@@ -564,8 +530,7 @@ participantesRouter.get('/:participanteId/inicio', async (req, res) => {
     const perguntaRefazer =
       ultimaSessaoGeral &&
       ultimaSessaoGeral.status === StatusSessao.INTERROMPIDA &&
-      ultimaSessaoGeral.percentualConcluido > 0 &&
-      ultimaSessaoGeral.percentualConcluido < PERCENTUAL_MAXIMO_POUCO_TREINO &&
+      ultimaSessaoGeral.percentualConcluido >= PERCENTUAL_MINIMO_PARA_CONTAR &&
       !ultimaSessaoGeral.perguntaRefazerExibida
         ? { sessaoId: ultimaSessaoGeral.id, mensagem: MENSAGEM_PERGUNTA_REFAZER_TREINO }
         : null;
