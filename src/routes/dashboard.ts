@@ -67,6 +67,42 @@ function sessaoConta(sessao: SessaoDashboard): boolean {
   );
 }
 
+/**
+ * Semanas em que o participante esteve no programa dentro do período: contadas a partir
+ * da data de adesão quando ela é posterior ao início do período. É a base da meta de
+ * adesão (3 treinos por semana de participação), para quem entrou no meio do período
+ * não ser cobrado por semanas em que ainda não participava.
+ */
+function semanasDeParticipacao(participante: ParticipanteDashboard, inicio: Date, fim: Date): number {
+  const inicioParticipacao = Math.max(inicio.getTime(), participante.dataAdesao.getTime());
+  return Math.max(0, (fim.getTime() - inicioParticipacao) / UMA_SEMANA_MS);
+}
+
+/** Treinos válidos do participante no período [inicio, fim). */
+function treinosValidosNoPeriodo(participante: ParticipanteDashboard, inicio: Date, fim: Date): number {
+  return participante.sessoes.filter((s) => sessaoConta(s) && s.dataInicio >= inicio && s.dataInicio < fim).length;
+}
+
+/**
+ * Adesão = treinos válidos ÷ soma das metas individuais (semanas de participação × 3), em %,
+ * limitada a 100. Sem participantes ou sem tempo de participação no período, devolve 0.
+ */
+function calcularAdesao(
+  participantes: ParticipanteDashboard[],
+  inicio: Date,
+  fim: Date,
+): { taxaPct: number; sessoesContadas: number; semanasParticipacao: number } {
+  let sessoesContadas = 0;
+  let semanasParticipacao = 0;
+  for (const participante of participantes) {
+    sessoesContadas += treinosValidosNoPeriodo(participante, inicio, fim);
+    semanasParticipacao += semanasDeParticipacao(participante, inicio, fim);
+  }
+  const metaTotal = semanasParticipacao * 3;
+  const taxaPct = metaTotal > 0 ? Math.min(100, Math.round((sessoesContadas / metaTotal) * 100)) : 0;
+  return { taxaPct, sessoesContadas, semanasParticipacao };
+}
+
 function formatarDataCurta(data: Date): string {
   const dia = String(data.getUTCDate()).padStart(2, '0');
   const mes = String(data.getUTCMonth() + 1).padStart(2, '0');
@@ -116,8 +152,6 @@ function calcularKpis(
   periodoFim: Date,
   agora: Date,
 ) {
-  const numSemanas = (periodoFim.getTime() - periodoInicio.getTime()) / UMA_SEMANA_MS;
-
   const totalParticipantes = participantes.length;
 
   const umMesAtras = new Date(agora.getTime() - 30 * UM_DIA_MS);
@@ -138,33 +172,21 @@ function calcularKpis(
     p.sessoes.some((s) => sessaoConta(s) && s.dataInicio >= periodoInicio && s.dataInicio < periodoFim),
   ).length;
 
-  function taxaAdesaoNoPeriodo(inicio: Date, fim: Date): { taxaPct: number; sessoesContadas: number } {
-    const semanas = (fim.getTime() - inicio.getTime()) / UMA_SEMANA_MS;
-    if (totalParticipantes === 0 || semanas <= 0) {
-      return { taxaPct: 0, sessoesContadas: 0 };
-    }
-    let sessoesContadas = 0;
-    for (const participante of participantes) {
-      sessoesContadas += participante.sessoes.filter(
-        (s) => sessaoConta(s) && s.dataInicio >= inicio && s.dataInicio < fim,
-      ).length;
-    }
-    const metaTotal = totalParticipantes * semanas * 3;
-    const taxaPct = metaTotal > 0 ? Math.min(100, Math.round((sessoesContadas / metaTotal) * 100)) : 0;
-    return { taxaPct, sessoesContadas };
-  }
+  const {
+    taxaPct: taxaAdesaoPct,
+    sessoesContadas: sessoesNoPeriodo,
+    semanasParticipacao,
+  } = calcularAdesao(participantes, periodoInicio, periodoFim);
 
-  const { taxaPct: taxaAdesaoPct, sessoesContadas: sessoesNoPeriodo } = taxaAdesaoNoPeriodo(periodoInicio, periodoFim);
-
+  // Período anterior, de mesma duração, para a variação em pontos percentuais.
   const periodoAnteriorFim = periodoInicio;
   const periodoAnteriorInicio = new Date(periodoInicio.getTime() - (periodoFim.getTime() - periodoInicio.getTime()));
-  const { taxaPct: taxaAdesaoAnteriorPct } = taxaAdesaoNoPeriodo(periodoAnteriorInicio, periodoAnteriorFim);
+  const { taxaPct: taxaAdesaoAnteriorPct } = calcularAdesao(participantes, periodoAnteriorInicio, periodoAnteriorFim);
   const variacaoAdesaoPp = taxaAdesaoPct - taxaAdesaoAnteriorPct;
 
+  // Treinos válidos por semana de participação (média por participante e por semana).
   const frequenciaSemanal =
-    totalParticipantes > 0 && numSemanas > 0
-      ? Number((sessoesNoPeriodo / totalParticipantes / numSemanas).toFixed(1))
-      : 0;
+    semanasParticipacao > 0 ? Number((sessoesNoPeriodo / semanasParticipacao).toFixed(1)) : 0;
 
   let sessoesFinalizadas = 0;
   let sessoesFinalizadasQueContam = 0;
@@ -364,7 +386,6 @@ function calcularAdesaoPorFaixaEtaria(
     return [];
   }
 
-  const numSemanas = (periodoFim.getTime() - periodoInicio.getTime()) / UMA_SEMANA_MS;
   const porFaixa = new Map<FaixaEtaria, ParticipanteDashboard[]>();
 
   for (const participante of comIdade) {
@@ -377,17 +398,9 @@ function calcularAdesaoPorFaixaEtaria(
   const resultado: { faixa: FaixaEtaria; taxaAdesaoPct: number }[] = [];
   for (const faixa of FAIXAS_ETARIAS) {
     const grupo = porFaixa.get(faixa);
-    if (!grupo || grupo.length === 0 || numSemanas <= 0) continue;
-
-    let sessoesContadas = 0;
-    for (const participante of grupo) {
-      sessoesContadas += participante.sessoes.filter(
-        (s) => sessaoConta(s) && s.dataInicio >= periodoInicio && s.dataInicio < periodoFim,
-      ).length;
-    }
-    const metaTotal = grupo.length * numSemanas * 3;
-    const taxaAdesaoPct = metaTotal > 0 ? Math.min(100, Math.round((sessoesContadas / metaTotal) * 100)) : 0;
-    resultado.push({ faixa, taxaAdesaoPct });
+    if (!grupo || grupo.length === 0) continue;
+    // Mesmo cálculo da adesão geral, só com os participantes da faixa.
+    resultado.push({ faixa, taxaAdesaoPct: calcularAdesao(grupo, periodoInicio, periodoFim).taxaPct });
   }
 
   return resultado;

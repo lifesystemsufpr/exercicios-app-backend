@@ -12,6 +12,8 @@
  *   2. Lembrete repetido: enviado algumas horas depois do lembrete padrão
  *      (intervalo configurável, padrão 4h), se o treino ainda não foi
  *      realizado.
+ *   Os lembretes 1 e 2 NÃO são enviados a quem já cumpriu a meta de 3 treinos
+ *   válidos na semana: o app bloqueia novos treinos até a segunda-feira.
  *   3. Lembrete semanal: enviado uma vez por semana (padrão: domingo às 18h)
  *      para quem não realizou nenhum treino na semana. Reaproveita o mesmo
  *      banco de mensagens do lembrete repetido, pois o documento não traz um
@@ -134,6 +136,35 @@ async function buscarParticipantesComTokenPush(prisma: PrismaClient): Promise<Pa
   });
 }
 
+/** Meta semanal: depois de 3 treinos válidos o app só libera treino na próxima segunda-feira. */
+const TREINOS_POR_SEMANA = 3;
+
+/** Quantos treinos válidos cada participante fez a partir de `inicioPeriodo`. */
+async function contarTreinosNoPeriodo(
+  prisma: PrismaClient,
+  participanteIds: number[],
+  inicioPeriodo: Date,
+): Promise<Map<number, number>> {
+  const contagem = new Map<number, number>();
+  if (participanteIds.length === 0) {
+    return contagem;
+  }
+
+  const sessoes = await prisma.sessaoTreino.findMany({
+    where: {
+      participanteId: { in: participanteIds },
+      ...filtroSessoesQueContam,
+      dataInicio: { gte: inicioPeriodo },
+    },
+    select: { participanteId: true },
+  });
+
+  for (const sessao of sessoes) {
+    contagem.set(sessao.participanteId, (contagem.get(sessao.participanteId) ?? 0) + 1);
+  }
+  return contagem;
+}
+
 async function buscarIdsComTreinoNoPeriodo(
   prisma: PrismaClient,
   participanteIds: number[],
@@ -179,7 +210,7 @@ export async function executarVarreduraDeNotificacoes(
     participantes.map((participante) => participante.id),
     inicioHoje,
   );
-  const idsComTreinoNaSemana = await buscarIdsComTreinoNoPeriodo(
+  const treinosNaSemana = await contarTreinosNoPeriodo(
     prisma,
     participantes.map((participante) => participante.id),
     inicioSemanaAtual,
@@ -205,7 +236,10 @@ export async function executarVarreduraDeNotificacoes(
     }
 
     const treinouHoje = idsComTreinoHoje.has(participante.id);
-    const treinouNaSemana = idsComTreinoNaSemana.has(participante.id);
+    const treinosFeitosNaSemana = treinosNaSemana.get(participante.id) ?? 0;
+    const treinouNaSemana = treinosFeitosNaSemana > 0;
+    // Meta da semana cumprida: não há treino disponível até segunda, então não lembra.
+    const metaSemanalCumprida = treinosFeitosNaSemana >= TREINOS_POR_SEMANA;
 
     const padraoEnviadoHoje = jaOcorreuHoje(participante.ultimoLembretePadraoEnviadoEm, agora);
     const repetidoEnviadoHoje = jaOcorreuHoje(participante.ultimoLembreteRepetidoEnviadoEm, agora);
@@ -215,7 +249,7 @@ export async function executarVarreduraDeNotificacoes(
     );
 
     // 1) Lembrete padrão: uma vez por dia, no horário configurado, se ainda não treinou hoje.
-    if (!treinouHoje && horarioPadraoJaPassou && !padraoEnviadoHoje) {
+    if (!treinouHoje && !metaSemanalCumprida && horarioPadraoJaPassou && !padraoEnviadoHoje) {
       mensagens.push({
         to: participante.expoPushToken,
         title: TITULO_LEMBRETE,
@@ -229,6 +263,7 @@ export async function executarVarreduraDeNotificacoes(
     // 2) Lembrete repetido: algumas horas depois do padrão, se ainda não treinou hoje.
     if (
       !treinouHoje &&
+      !metaSemanalCumprida &&
       padraoEnviadoHoje &&
       !repetidoEnviadoHoje &&
       participante.ultimoLembretePadraoEnviadoEm &&

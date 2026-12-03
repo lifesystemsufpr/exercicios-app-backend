@@ -83,20 +83,21 @@ type LinhaRanking = {
 
 /**
  * Monta o ranking ordenado de uma fase inteira (critérios do documento de
- * gamificação: pontos → estrelas → medalhas → troféus → nome). Usado tanto pelo
+ * gamificação): pontos, estrelas, medalhas e troféus, todos do maior para o menor;
+ * no empate total, nome do avatar em ordem alfabética. Usado tanto pelo
  * ranking do participante (tela de engajamento do app) quanto pelo ranking do
  * Painel do Pesquisador (3 rankings, um por fase).
  */
 async function construirRankingDaFase(fase: FaseTreino, participanteIdAtual: number | null): Promise<LinhaRanking[]> {
   const perfisDaFase = await prisma.perfilGamificado.findMany({
     where: { faseAtual: fase },
-    include: { participante: { include: { usuario: true } } },
   });
 
   const ordenado = perfisDaFase
     .map((perfil) => ({
       participanteId: perfil.participanteId,
-      nome: perfil.nomeAvatar?.trim() || perfil.participante.usuario.nome,
+      // Só o nome do avatar aparece no ranking (o nome do cadastro é dado pessoal e nunca é exibido).
+      nome: perfil.nomeAvatar,
       pontos: perfil.pontos,
       estrelas: perfil.estrelas,
       medalhas: perfil.medalhas,

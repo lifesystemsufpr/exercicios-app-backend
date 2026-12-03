@@ -24,38 +24,26 @@ type ItemDuracao = {
   series: number;
   descansoSegundos: number;
   descansoTransicaoSegundos: number;
-  multiplicadorVelocidade: number;
+  tempoSerieSegundos: number;
 };
 
-/**
- * Tempo base (em segundos) assumido para completar uma série de um exercício.
- * A entidade Exercicio não guarda tempo/repetições, então usamos uma constante
- * ajustável até existir um dado mais preciso vindo do cadastro de exercícios.
- */
-export const TEMPO_BASE_SEGUNDOS_POR_SERIE = 40;
-
-/**
- * Duração de uma única série de um exercício ("Tempo de Série" cadastrado
- * pelo pesquisador), derivada do multiplicador de velocidade salvo em
- * TreinoExercicio. É o mesmo valor usado na tela de execução do participante
- * (TreinoExercicioDTO.duracaoEstimadaSegundos).
- */
-export function duracaoSerieSegundos(multiplicadorVelocidade: number): number {
-  return Math.max(1, Math.round(TEMPO_BASE_SEGUNDOS_POR_SERIE / multiplicadorVelocidade));
-}
+/** Limites do "Tempo de Série" cadastrado pelo pesquisador, em segundos. */
+export const TEMPO_SERIE_MINIMO_SEGUNDOS = 1;
+export const TEMPO_SERIE_MAXIMO_SEGUNDOS = 600;
 
 /**
  * Estima a duração total do treino em minutos, arredondando para cima.
  *
- * Para cada exercício: tempo de execução das séries (ajustado pelo
- * multiplicador de velocidade) + descanso entre as séries daquele exercício
- * (`descansoSegundos`, aplicado `series - 1` vezes).
- * Ao concluir cada exercício (exceto o último) aplica-se o seu próprio
- * descanso de transição (`descansoTransicaoSegundos`) antes do próximo.
+ * Para cada exercício: séries × tempo de série + descanso entre as séries daquele
+ * exercício (`descansoSegundos`, aplicado `series - 1` vezes, pois não há descanso
+ * depois da última série). Entre um exercício e o seguinte soma-se o descanso de
+ * transição do exercício que terminou; depois do último exercício não há transição,
+ * porque o treino acaba. O total em segundos é convertido para minutos com
+ * arredondamento para cima (mínimo de 1 minuto).
  */
 export function calcularDuracaoEstimadaMinutos(exercicios: ItemDuracao[]): number {
   const segundosPorExercicio = exercicios.reduce((total, item, indice) => {
-    const tempoExecucaoSegundos = (item.series * TEMPO_BASE_SEGUNDOS_POR_SERIE) / item.multiplicadorVelocidade;
+    const tempoExecucaoSegundos = item.series * item.tempoSerieSegundos;
     const descansoProprioSegundos = item.descansoSegundos * Math.max(item.series - 1, 0);
     const ehUltimoExercicio = indice === exercicios.length - 1;
     const descansoTransicaoSegundos = ehUltimoExercicio ? 0 : item.descansoTransicaoSegundos;

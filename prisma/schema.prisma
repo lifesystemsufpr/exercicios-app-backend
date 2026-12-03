@@ -30,18 +30,16 @@ model Participante {
   senha          String
   dataAdesao     DateTime          @default(now()) @map("data_adesao")
   /**
-   * Data de nascimento informada no cadastro (usada para idade/faixa etária no
-   * Painel do Pesquisador). Opcional porque participantes cadastrados antes
-   * desse campo existir não têm esse dado — nesse caso os cards do painel que
-   * dependem de idade exibem "Sem dados" em vez de inventar um valor.
+   * Data de nascimento informada no cadastro (obrigatória). Usada para idade e
+   * faixa etária no Painel do Pesquisador.
    */
-  dataNascimento DateTime?         @map("data_nascimento") @db.Date
+  dataNascimento DateTime          @map("data_nascimento") @db.Date
   /**
-   * Sexo declarado no cadastro (usado na distribuição por sexo do Painel do
+   * Sexo declarado no cadastro (obrigatório; usado na distribuição por sexo do Painel do
    * Pesquisador). Não confundir com `PerfilGamificado.avatarGenero`, que é
    * apenas a escolha estética do avatar dentro do aplicativo.
    */
-  sexo           Sexo?             @map("sexo")
+  sexo           Sexo              @map("sexo")
   /**
    * Fase em que o participante começa o programa, definida pelo administrador
    * no cadastro (e ajustável na edição). A progressão automática por treinos
@@ -76,7 +74,7 @@ model Participante {
 model PerfilGamificado {
   participanteId Int          @id @map("participante_id")
   avatarGenero   GeneroAvatar @map("avatar_genero")
-  nomeAvatar     String?      @map("nome_avatar")
+  nomeAvatar     String       @map("nome_avatar")
   faseAtual      FaseTreino   @default(INICIANTE) @map("fase_atual")
   nivelAtual     Int          @default(1) @map("nivel_atual")
   pontos         Int          @default(0)
@@ -120,7 +118,10 @@ model Exercicio {
   pesquisadorId Int               @map("pesquisador_id")
   categoriaId   Int               @map("categoria_id")
   nome          String
-  videoUrl      String            @map("video_url")
+  /// Vídeo exibido para participantes com avatar FEMININO.
+  videoUrlFeminino  String          @map("video_url_feminino")
+  /// Vídeo exibido para participantes com avatar MASCULINO.
+  videoUrlMasculino String          @map("video_url_masculino")
   instrucao     String[]          @map("instrucao")
   ativo       Boolean           @default(true)
   categoria     Categoria         @relation(fields: [categoriaId], references: [id])
@@ -158,10 +159,13 @@ model TreinoExercicio {
   series                  Int
   descansoSegundos        Int       @map("descanso_segundos")
   descansoTransicaoSegundos Int     @default(30) @map("descanso_transicao_segundos")
-  multiplicadorVelocidade Float     @map("multiplicador_velocidade")
+  /// Tempo de cada série, em segundos ("Tempo de Série" cadastrado pelo pesquisador).
+  tempoSerieSegundos      Int       @map("tempo_serie_segundos")
   /// Velocidade de reprodução do vídeo do exercício neste treino (1 = original, 0.5 = metade, 2 = dobro).
+  /// Só muda a reprodução do vídeo; não altera o tempo da série.
   velocidadeExecucao      Float     @default(1) @map("velocidade_execucao")
-  exercicio               Exercicio @relation(fields: [exercicioId], references: [id], onDelete: Cascade)
+  /// Restrict: exercício usado em treino não pode ser excluído (deve ser inativado).
+  exercicio               Exercicio @relation(fields: [exercicioId], references: [id], onDelete: Restrict)
   treino                  Treino    @relation(fields: [treinoId], references: [id], onDelete: Cascade)
 
   @@unique([treinoId, exercicioId])
@@ -204,7 +208,8 @@ model SessaoExercicio {
   seriesConcluidas  Int      @default(0) @map("series_concluidas")
   concluido         Boolean  @default(false)
   sessao            SessaoTreino @relation(fields: [sessaoId], references: [id], onDelete: Cascade)
-  exercicio         Exercicio    @relation(fields: [exercicioId], references: [id], onDelete: Cascade)
+  /// Restrict: preserva o histórico das sessões (exercício usado não pode ser excluído).
+  exercicio         Exercicio    @relation(fields: [exercicioId], references: [id], onDelete: Restrict)
 
   @@id([sessaoId, exercicioId])
   @@map("sessao_exercicio")

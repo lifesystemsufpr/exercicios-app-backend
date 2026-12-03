@@ -1,19 +1,33 @@
 import { Router, type Response } from 'express';
 
 import { prisma } from '../prismaClient';
-import { Prisma, FaseTreino } from '../../generated/prisma/client';
+import { Prisma, FaseTreino, GeneroAvatar } from '../../generated/prisma/client';
 import { selecionarTreinoAtivoDoParticipante, proximaOrdemTreino } from '../services/treinoAtivo';
 import {
   calcularDuracaoEstimadaMinutos,
-  duracaoSerieSegundos,
   faseParaLabel,
   labelParaFase,
   NIVEIS_VALIDOS,
+  TEMPO_SERIE_MAXIMO_SEGUNDOS,
+  TEMPO_SERIE_MINIMO_SEGUNDOS,
 } from '../utils/treino';
 
 export const treinosRouter = Router();
 
-function formatarTreinoExecucao(treino: {
+/**
+ * Vídeo que o participante vê: o do gênero do avatar que ele escolheu (HU 3).
+ * Sem perfil ainda (avatar não escolhido), usa o feminino; no app o avatar é escolhido
+ * no primeiro acesso, antes de qualquer treino.
+ */
+export function videoParaAvatar(
+  exercicio: { videoUrlFeminino: string; videoUrlMasculino: string },
+  genero: GeneroAvatar | null | undefined,
+): string {
+  return genero === GeneroAvatar.MASCULINO ? exercicio.videoUrlMasculino : exercicio.videoUrlFeminino;
+}
+
+function formatarTreinoExecucao(
+  treino: {
   id: number;
   nome: string;
   instrucao: string;
@@ -27,16 +41,19 @@ function formatarTreinoExecucao(treino: {
     series: number;
     descansoSegundos: number;
     descansoTransicaoSegundos: number;
-    multiplicadorVelocidade: number;
+    tempoSerieSegundos: number;
     velocidadeExecucao: number;
     exercicio: {
       id: number;
       nome: string;
-      videoUrl: string;
+      videoUrlFeminino: string;
+      videoUrlMasculino: string;
       instrucao: string[];
     };
   }>;
-}) {
+  },
+  genero: GeneroAvatar | null | undefined,
+) {
   return {
     id: treino.id,
     nome: treino.nome,
@@ -51,13 +68,15 @@ function formatarTreinoExecucao(treino: {
       series: te.series,
       descansoSegundos: te.descansoSegundos,
       descansoTransicaoSegundos: te.descansoTransicaoSegundos,
-      multiplicadorVelocidade: te.multiplicadorVelocidade,
+      tempoSerieSegundos: te.tempoSerieSegundos,
       velocidadeExecucao: te.velocidadeExecucao,
-      duracaoEstimadaSegundos: duracaoSerieSegundos(te.multiplicadorVelocidade),
+      // Mantido para o app: duração de UMA série, em segundos (= tempoSerieSegundos).
+      duracaoEstimadaSegundos: te.tempoSerieSegundos,
       exercicio: {
         id: te.exercicio.id,
         nome: te.exercicio.nome,
-        videoUrl: te.exercicio.videoUrl,
+        // Só o vídeo do avatar do participante: o app continua lendo um único videoUrl.
+        videoUrl: videoParaAvatar(te.exercicio, genero),
         instrucao: te.exercicio.instrucao,
       },
     })),
@@ -93,7 +112,7 @@ treinosRouter.get('/participante/:participanteId/ativo', async (req, res) => {
       return;
     }
 
-    res.json(formatarTreinoExecucao(treino));
+    res.json(formatarTreinoExecucao(treino, participante.perfil?.avatarGenero));
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
   }
@@ -118,7 +137,16 @@ treinosRouter.get('/:treinoId/execucao', async (req, res) => {
       return;
     }
 
-    res.json(formatarTreinoExecucao(treino));
+    // ?participanteId=… define o vídeo pelo avatar do participante.
+    const participanteId = Number(req.query.participanteId);
+    const perfil = Number.isInteger(participanteId) && participanteId > 0
+      ? await prisma.perfilGamificado.findUnique({
+          where: { participanteId },
+          select: { avatarGenero: true },
+        })
+      : null;
+
+    res.json(formatarTreinoExecucao(treino, perfil?.avatarGenero));
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Erro desconhecido' });
   }
@@ -134,7 +162,7 @@ type ItemTreinoExercicioEntrada = {
   series: number;
   descansoSegundos: number;
   descansoTransicaoSegundos: number;
-  multiplicadorVelocidade: number;
+  tempoSerieSegundos: number;
   velocidadeExecucao: number;
 };
 
@@ -163,10 +191,6 @@ function enviarErro(res: Response, status: number, mensagem: string) {
 
 function ehInteiro(valor: unknown): valor is number {
   return typeof valor === 'number' && Number.isFinite(valor) && Number.isInteger(valor);
-}
-
-function ehNumeroPositivo(valor: unknown): valor is number {
-  return typeof valor === 'number' && Number.isFinite(valor) && valor > 0;
 }
 
 function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada } | { erro: string } {
@@ -231,7 +255,7 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
       series,
       descansoSegundos,
       descansoTransicaoSegundos,
-      multiplicadorVelocidade,
+      tempoSerieSegundos,
       velocidadeExecucao = 1,
     } = item as Record<string, unknown>;
 
@@ -263,9 +287,13 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
       };
     }
 
-    if (!ehNumeroPositivo(multiplicadorVelocidade)) {
+    if (
+      !ehInteiro(tempoSerieSegundos) ||
+      tempoSerieSegundos < TEMPO_SERIE_MINIMO_SEGUNDOS ||
+      tempoSerieSegundos > TEMPO_SERIE_MAXIMO_SEGUNDOS
+    ) {
       return {
-        erro: `O campo 'multiplicadorVelocidade' do exercício na posição ${indice} é obrigatório e deve ser um número maior que zero.`,
+        erro: `O campo 'tempoSerieSegundos' do exercício na posição ${indice} é obrigatório e deve ser um número inteiro de ${TEMPO_SERIE_MINIMO_SEGUNDOS} a ${TEMPO_SERIE_MAXIMO_SEGUNDOS} segundos.`,
       };
     }
 
@@ -291,7 +319,7 @@ function validarRequisicaoTreino(body: unknown): { dados: TreinoEntradaValidada 
       series,
       descansoSegundos,
       descansoTransicaoSegundos,
-      multiplicadorVelocidade,
+      tempoSerieSegundos,
       velocidadeExecucao,
     });
   }
@@ -319,9 +347,11 @@ async function buscarExercicioIdsInexistentes(exercicioIds: number[]): Promise<n
   return exercicioIds.filter((id) => !encontradosSet.has(id));
 }
 
-function formatarTreinoDetalhado(treino: TreinoComExercicios) {
+function formatarTreinoDetalhado(treino: TreinoComExercicios, possuiSessoes: boolean) {
   return {
     id: treino.id,
+    /** Treino já realizado por algum participante: só nome, instrução e ativo podem mudar. */
+    possuiSessoes,
     nome: treino.nome,
     instrucao: treino.instrucao,
     fase: faseParaLabel(treino.fase),
@@ -338,12 +368,62 @@ function formatarTreinoDetalhado(treino: TreinoComExercicios) {
         series: item.series,
         descansoSegundos: item.descansoSegundos,
         descansoTransicaoSegundos: item.descansoTransicaoSegundos,
-        multiplicadorVelocidade: item.multiplicadorVelocidade,
+        tempoSerieSegundos: item.tempoSerieSegundos,
         velocidadeExecucao: item.velocidadeExecucao,
-        duracaoEstimadaSegundos: duracaoSerieSegundos(item.multiplicadorVelocidade),
       })),
   };
 }
+
+/** Treino já usado em alguma sessão de participante (concluída, interrompida ou em andamento). */
+async function treinoPossuiSessoes(treinoId: number): Promise<boolean> {
+  return (await prisma.sessaoTreino.count({ where: { treinoId } })) > 0;
+}
+
+type TreinoComItens = Prisma.TreinoGetPayload<{ include: { exercicios: true } }>;
+
+/**
+ * Compara a estrutura do treino salvo com a enviada. Estrutura = tudo o que define o
+ * protocolo executado e entra no histórico (fase, nível, semanas, ordem e exercícios
+ * com séries, tempos e velocidade). Nome, instrução e ativo não fazem parte dela.
+ */
+function estruturaAlterada(existente: TreinoComItens, dados: TreinoEntradaValidada): boolean {
+  if (
+    existente.fase !== dados.fase ||
+    existente.nivel !== dados.nivel ||
+    existente.quantidadeSemanas !== dados.quantidadeSemanas ||
+    (dados.ordem !== undefined && existente.ordem !== dados.ordem)
+  ) {
+    return true;
+  }
+
+  const chave = (item: {
+    exercicioId: number;
+    ordem: number;
+    series: number;
+    descansoSegundos: number;
+    descansoTransicaoSegundos: number;
+    tempoSerieSegundos: number;
+    velocidadeExecucao: number;
+  }) =>
+    [
+      item.exercicioId,
+      item.ordem,
+      item.series,
+      item.descansoSegundos,
+      item.descansoTransicaoSegundos,
+      item.tempoSerieSegundos,
+      item.velocidadeExecucao,
+    ].join('|');
+
+  const atuais = [...existente.exercicios].map(chave).sort();
+  const novos = [...dados.exercicios].map(chave).sort();
+  return atuais.length !== novos.length || atuais.some((valor, indice) => valor !== novos[indice]);
+}
+
+const MENSAGEM_TREINO_EM_USO =
+  'Este treino já foi realizado por participantes. Para preservar o histórico, só é possível alterar ' +
+  'o nome, a instrução e se ele está ativo. Para mudar fase, nível, semanas, ordem ou exercícios, ' +
+  'inative este treino e cadastre um novo.';
 
 function parseIdParam(valor: string): number | null {
   const id = Number(valor);
@@ -370,7 +450,7 @@ treinosRouter.get('/', async (req, res) => {
         nome: busca ? { contains: busca, mode: 'insensitive' } : undefined,
         fase: faseEnum,
       },
-      include: { _count: { select: { exercicios: true } } },
+      include: { _count: { select: { exercicios: true, sessoes: true } } },
       orderBy: [{ fase: 'asc' }, { nivel: 'asc' }, { ordem: 'asc' }, { id: 'asc' }],
     });
 
@@ -385,6 +465,7 @@ treinosRouter.get('/', async (req, res) => {
         quantidadeSemanas: treino.quantidadeSemanas,
         duracaoEstimadaMinutos: treino.duracaoEstimadaMinutos,
         quantidadeExercicios: treino._count.exercicios,
+        possuiSessoes: treino._count.sessoes > 0,
       })),
     );
   } catch (error) {
@@ -410,7 +491,7 @@ treinosRouter.get('/:id', async (req, res) => {
       return;
     }
 
-    res.json(formatarTreinoDetalhado(treino));
+    res.json(formatarTreinoDetalhado(treino, await treinoPossuiSessoes(treino.id)));
   } catch (error) {
     enviarErro(res, 500, error instanceof Error ? error.message : 'Erro inesperado ao buscar o treino.');
   }
@@ -449,7 +530,7 @@ treinosRouter.post('/', async (req, res) => {
       include: { exercicios: { orderBy: { ordem: 'asc' } } },
     });
 
-    res.status(201).json(formatarTreinoDetalhado(treinoCriado));
+    res.status(201).json(formatarTreinoDetalhado(treinoCriado, false));
   } catch (error) {
     enviarErro(res, 500, error instanceof Error ? error.message : 'Erro inesperado ao criar o treino.');
   }
@@ -463,7 +544,7 @@ treinosRouter.put('/:id', async (req, res) => {
       return;
     }
 
-    const treinoExistente = await prisma.treino.findUnique({ where: { id } });
+    const treinoExistente = await prisma.treino.findUnique({ where: { id }, include: { exercicios: true } });
     if (!treinoExistente) {
       enviarErro(res, 404, 'Treino não encontrado.');
       return;
@@ -476,6 +557,26 @@ treinosRouter.put('/:id', async (req, res) => {
     }
 
     const { dados } = resultado;
+
+    // Treino já realizado: a estrutura fica congelada (o histórico e a gamificação dependem dela).
+    if (await treinoPossuiSessoes(id)) {
+      if (estruturaAlterada(treinoExistente, dados)) {
+        enviarErro(res, 409, MENSAGEM_TREINO_EM_USO);
+        return;
+      }
+
+      const treinoAtualizado = await prisma.treino.update({
+        where: { id },
+        data: {
+          nome: dados.nome,
+          instrucao: dados.instrucao,
+          ...(typeof dados.ativo === 'boolean' ? { ativo: dados.ativo } : {}),
+        },
+        include: { exercicios: { orderBy: { ordem: 'asc' } } },
+      });
+      res.json(formatarTreinoDetalhado(treinoAtualizado, true));
+      return;
+    }
     const idsInexistentes = await buscarExercicioIdsInexistentes(dados.exercicios.map((item) => item.exercicioId));
     if (idsInexistentes.length > 0) {
       enviarErro(res, 404, `Exercício(s) não encontrado(s): ${idsInexistentes.join(', ')}.`);
@@ -503,7 +604,7 @@ treinosRouter.put('/:id', async (req, res) => {
       include: { exercicios: { orderBy: { ordem: 'asc' } } },
     });
 
-    res.json(formatarTreinoDetalhado(treinoAtualizado));
+    res.json(formatarTreinoDetalhado(treinoAtualizado, false));
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       enviarErro(res, 404, 'Treino não encontrado.');
@@ -521,6 +622,15 @@ treinosRouter.delete('/:id', async (req, res) => {
       return;
     }
 
+    if (await treinoPossuiSessoes(id)) {
+      enviarErro(
+        res,
+        409,
+        'Não é possível excluir: este treino já foi realizado por participantes e faz parte do histórico. Inative-o para que não seja mais oferecido.',
+      );
+      return;
+    }
+
     await prisma.treino.delete({ where: { id } });
     res.status(204).end();
   } catch (error) {
@@ -530,7 +640,7 @@ treinosRouter.delete('/:id', async (req, res) => {
         return;
       }
       if (error.code === 'P2003') {
-        enviarErro(res, 400, 'Não é possível excluir o treino pois há sessões de treino vinculadas a ele.');
+        enviarErro(res, 409, 'Não é possível excluir o treino pois há sessões de treino vinculadas a ele.');
         return;
       }
     }
