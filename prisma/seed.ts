@@ -13,8 +13,9 @@
  * Pontos, estrelas, medalhas, troféus, fase e nível NÃO são inventados: são calculados
  * pela mesma função do back-end (recalcularGamificacaoParticipante) a partir das sessões.
  *
- * Vídeos: os exercícios com vídeo real usam os arquivos de prisma/videos-seed/, copiados para
- * uploads/videos/. A URL gravada usa PUBLIC_BASE_URL do .env (ex.: http://192.168.0.10:3000,
+ * Vídeos: cada exercício tem um vídeo para o avatar feminino e outro para o masculino (o app
+ * mostra o do avatar escolhido). Os vídeos reais ficam em prisma/videos-seed/ e são copiados para
+ * uploads/videos/; quando só existe um vídeo do exercício, ele é usado nas duas versões. A URL gravada usa PUBLIC_BASE_URL do .env (ex.: http://192.168.0.10:3000,
  * o IP do computador na rede, para o celular conseguir abrir o vídeo); sem ela, localhost:3000.
  *
  * Como rodar (dentro da pasta do back-end):
@@ -111,8 +112,8 @@ type CenarioParticipante = {
   chave: string;
   cenario: string; // descrição para a apresentação
   nome: string;
-  sexo: Sexo | null;
-  idade: number | null;
+  sexo: Sexo;
+  idade: number;
   avatar: GeneroAvatar | null; // null = primeiro acesso (ainda não escolheu avatar)
   nomeAvatar?: string;
   semanas: SemanaPlano[];
@@ -294,10 +295,10 @@ const CENARIOS: CenarioParticipante[] = [
   },
   {
     chave: 'geraldo',
-    cenario: 'Cadastro antigo SEM sexo e data de nascimento (painel mostra "Sem dados" para ele)',
+    cenario: 'Treina de forma irregular (1 ou 2 treinos por semana, sem treino na semana atual); faixa etária 75–79',
     nome: 'Geraldo Barbosa',
-    sexo: null,
-    idade: null,
+    sexo: Sexo.MASCULINO,
+    idade: 77,
     avatar: GeneroAvatar.MASCULINO,
     nomeAvatar: 'Geraldão',
     semanas: [[s()], [s(), s()], []],
@@ -334,11 +335,24 @@ function urlVideo(nomeArquivo: string): string {
   return `${base.replace(/\/$/, '')}/uploads/videos/${nomeArquivo}`;
 }
 
+/** Copia um vídeo de prisma/videos-seed/ para uploads/videos/ e devolve a URL (ou o vídeo de exemplo). */
+function copiarVideoSeed(arquivo: string, nomeExercicio: string, avisos: string[]): string {
+  const origem = path.join(PASTA_VIDEOS_SEED, arquivo);
+  if (!fs.existsSync(origem)) {
+    avisos.push(`Vídeo não encontrado: prisma/videos-seed/${arquivo} (o exercício "${nomeExercicio}" ficou com vídeo de exemplo).`);
+    return VIDEO_EXEMPLO;
+  }
+  const nomeDestino = `seed-${arquivo}`;
+  fs.copyFileSync(origem, path.join(PASTA_UPLOADS_VIDEOS, nomeDestino));
+  return urlVideo(nomeDestino);
+}
+
 type ExercicioSeed = {
   nome: string;
   categoria: 'Aquecimento' | 'Força' | 'Coordenação' | 'Equilíbrio';
   instrucao: string[];
-  video?: string; // arquivo em prisma/videos-seed/
+  /** Arquivo em prisma/videos-seed/: um só (usado nas duas versões) ou um por avatar. */
+  video?: string | { feminino: string; masculino: string };
 };
 
 // Instruções dos exercícios com vídeo real: provisórias, para a pesquisadora revisar.
@@ -361,16 +375,10 @@ const EXERCICIOS: Record<string, ExercicioSeed> = {
     video: 'forca_agachamento.mp4',
     instrucao: ['Fique em pé com os pés afastados na largura dos ombros.', 'Desça o quadril para trás, como se fosse sentar em uma cadeira.', 'Suba empurrando o chão com os pés, mantendo a coluna reta.'],
   },
-  marchaFeminino: {
+  marcha: {
     nome: 'Marcha estacionária',
     categoria: 'Coordenação',
-    video: 'coord_fem_marcha_estacionaria.mp4',
-    instrucao: ['Fique em pé, com apoio próximo se precisar.', 'Eleve os joelhos alternadamente, como se marchasse no lugar.', 'Movimente os braços junto, no ritmo das pernas.'],
-  },
-  marchaMasculino: {
-    nome: 'Marcha estacionária (modelo masculino)',
-    categoria: 'Coordenação',
-    video: 'coord_masc_marcha_estacionaria.mp4',
+    video: { feminino: 'coord_fem_marcha_estacionaria.mp4', masculino: 'coord_masc_marcha_estacionaria.mp4' },
     instrucao: ['Fique em pé, com apoio próximo se precisar.', 'Eleve os joelhos alternadamente, como se marchasse no lugar.', 'Movimente os braços junto, no ritmo das pernas.'],
   },
   hopserlauf: {
@@ -426,34 +434,34 @@ type ChaveExercicio = keyof typeof EXERCICIOS;
  */
 const COMPOSICAO_TREINOS: Record<string, ChaveExercicio[][]> = {
   'INICIANTE:1': [
-    ['alongamentoLateral', 'alternandoBracos', 'agachamento', 'marchaFeminino', 'hopserlauf', 'apoioUmaPerna'],
-    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marchaMasculino', 'panturrilha', 'calcanharPonta'],
+    ['alongamentoLateral', 'alternandoBracos', 'agachamento', 'marcha', 'hopserlauf', 'apoioUmaPerna'],
+    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marcha', 'panturrilha', 'calcanharPonta'],
     ['alongamentoLateral', 'alternandoBracos', 'elevacaoLateral', 'hopserlauf', 'agachamento', 'transferenciaPeso'],
   ],
   'INICIANTE:2': [
-    ['alternandoBracos', 'alongamentoLateral', 'agachamento', 'marchaMasculino', 'flexaoParede', 'calcanharPonta'],
-    ['alongamentoLateral', 'alternandoBracos', 'remadaElastico', 'marchaFeminino', 'panturrilha', 'apoioUmaPerna'],
+    ['alternandoBracos', 'alongamentoLateral', 'agachamento', 'marcha', 'flexaoParede', 'calcanharPonta'],
+    ['alongamentoLateral', 'alternandoBracos', 'remadaElastico', 'marcha', 'panturrilha', 'apoioUmaPerna'],
     ['alternandoBracos', 'alongamentoLateral', 'elevacaoLateral', 'hopserlauf', 'agachamento', 'transferenciaPeso'],
   ],
   'INTERMEDIARIO:1': [
     ['alongamentoLateral', 'alternandoBracos', 'agachamento', 'hopserlauf', 'remadaElastico', 'apoioUmaPerna'],
-    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marchaMasculino', 'elevacaoLateral', 'calcanharPonta'],
-    ['alongamentoLateral', 'alternandoBracos', 'panturrilha', 'marchaFeminino', 'agachamento', 'transferenciaPeso'],
+    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marcha', 'elevacaoLateral', 'calcanharPonta'],
+    ['alongamentoLateral', 'alternandoBracos', 'panturrilha', 'marcha', 'agachamento', 'transferenciaPeso'],
   ],
   'INTERMEDIARIO:2': [
-    ['alternandoBracos', 'alongamentoLateral', 'elevacaoLateral', 'marchaFeminino', 'agachamento', 'transferenciaPeso'],
+    ['alternandoBracos', 'alongamentoLateral', 'elevacaoLateral', 'marcha', 'agachamento', 'transferenciaPeso'],
     ['alongamentoLateral', 'alternandoBracos', 'remadaElastico', 'hopserlauf', 'flexaoParede', 'apoioUmaPerna'],
-    ['alternandoBracos', 'alongamentoLateral', 'agachamento', 'marchaMasculino', 'panturrilha', 'calcanharPonta'],
+    ['alternandoBracos', 'alongamentoLateral', 'agachamento', 'marcha', 'panturrilha', 'calcanharPonta'],
   ],
   'AVANCADO:1': [
     ['alongamentoLateral', 'alternandoBracos', 'agachamento', 'hopserlauf', 'panturrilha', 'calcanharPonta'],
-    ['alternandoBracos', 'alongamentoLateral', 'remadaElastico', 'marchaFeminino', 'elevacaoLateral', 'apoioUmaPerna'],
-    ['alongamentoLateral', 'alternandoBracos', 'flexaoParede', 'marchaMasculino', 'agachamento', 'transferenciaPeso'],
+    ['alternandoBracos', 'alongamentoLateral', 'remadaElastico', 'marcha', 'elevacaoLateral', 'apoioUmaPerna'],
+    ['alongamentoLateral', 'alternandoBracos', 'flexaoParede', 'marcha', 'agachamento', 'transferenciaPeso'],
   ],
   'AVANCADO:2': [
-    ['alternandoBracos', 'alongamentoLateral', 'remadaElastico', 'marchaMasculino', 'agachamento', 'apoioUmaPerna'],
+    ['alternandoBracos', 'alongamentoLateral', 'remadaElastico', 'marcha', 'agachamento', 'apoioUmaPerna'],
     ['alongamentoLateral', 'alternandoBracos', 'elevacaoLateral', 'hopserlauf', 'panturrilha', 'calcanharPonta'],
-    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marchaFeminino', 'agachamento', 'transferenciaPeso'],
+    ['alternandoBracos', 'alongamentoLateral', 'flexaoParede', 'marcha', 'agachamento', 'transferenciaPeso'],
   ],
 };
 
@@ -461,16 +469,16 @@ const NOMES_TREINO = ['A', 'B', 'C'];
 
 /**
  * TREINOS CURTOS PARA TESTE: 1 série por exercício, sem descanso entre séries e 10 s entre
- * exercícios, com velocidade 2× → ~170 s (≈ 3 min). Para voltar ao tempo real (32–40 min),
- * use séries 3–4, descansos de 60–90 s e velocidade 1.0–1.3 (valores antigos do seed).
+ * exercícios e tempo de série de 20 s → ~170 s (≈ 3 min). Para voltar ao tempo real (32–40 min),
+ * use séries 3–4, descansos de 60–90 s e tempo de série de 30–40 s.
  */
-const NIVEIS: { fase: FaseTreino; nivel: number; semanas: number; series: number; descanso: number; transicao: number; velocidade: number }[] = [
-  { fase: FaseTreino.INICIANTE, nivel: 1, semanas: 6, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
-  { fase: FaseTreino.INICIANTE, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
-  { fase: FaseTreino.INTERMEDIARIO, nivel: 1, semanas: 8, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
-  { fase: FaseTreino.INTERMEDIARIO, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
-  { fase: FaseTreino.AVANCADO, nivel: 1, semanas: 8, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
-  { fase: FaseTreino.AVANCADO, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, velocidade: 2 },
+const NIVEIS: { fase: FaseTreino; nivel: number; semanas: number; series: number; descanso: number; transicao: number; tempoSerie: number }[] = [
+  { fase: FaseTreino.INICIANTE, nivel: 1, semanas: 6, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
+  { fase: FaseTreino.INICIANTE, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
+  { fase: FaseTreino.INTERMEDIARIO, nivel: 1, semanas: 8, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
+  { fase: FaseTreino.INTERMEDIARIO, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
+  { fase: FaseTreino.AVANCADO, nivel: 1, semanas: 8, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
+  { fase: FaseTreino.AVANCADO, nivel: 2, semanas: 8, series: 1, descanso: 0, transicao: 10, tempoSerie: 20 },
 ];
 
 const LABEL_FASE: Record<FaseTreino, string> = {
@@ -538,17 +546,12 @@ async function criarTreinos(pesquisadorId: number, avisos: string[]) {
 
   const idsExercicios = new Map<ChaveExercicio, number>();
   for (const [chave, exercicio] of Object.entries(EXERCICIOS) as [ChaveExercicio, ExercicioSeed][]) {
-    let videoUrl = VIDEO_EXEMPLO;
-    if (exercicio.video) {
-      const origem = path.join(PASTA_VIDEOS_SEED, exercicio.video);
-      if (fs.existsSync(origem)) {
-        const nomeDestino = `seed-${exercicio.video}`;
-        fs.copyFileSync(origem, path.join(PASTA_UPLOADS_VIDEOS, nomeDestino));
-        videoUrl = urlVideo(nomeDestino);
-      } else {
-        avisos.push(`Vídeo não encontrado: prisma/videos-seed/${exercicio.video} (o exercício "${exercicio.nome}" ficou com vídeo de exemplo).`);
-      }
-    }
+    const arquivos =
+      typeof exercicio.video === 'string'
+        ? { feminino: exercicio.video, masculino: exercicio.video }
+        : exercicio.video;
+    const videoUrlFeminino = arquivos ? copiarVideoSeed(arquivos.feminino, exercicio.nome, avisos) : VIDEO_EXEMPLO;
+    const videoUrlMasculino = arquivos ? copiarVideoSeed(arquivos.masculino, exercicio.nome, avisos) : VIDEO_EXEMPLO;
 
     const criado = await prisma.exercicio.create({
       data: {
@@ -556,7 +559,8 @@ async function criarTreinos(pesquisadorId: number, avisos: string[]) {
         categoriaId: categorias.get(exercicio.categoria)!,
         nome: exercicio.nome,
         instrucao: exercicio.instrucao,
-        videoUrl,
+        videoUrlFeminino,
+        videoUrlMasculino,
         ativo: true,
       },
     });
@@ -576,7 +580,7 @@ async function criarTreinos(pesquisadorId: number, avisos: string[]) {
         series: config.series,
         descansoSegundos: config.descanso,
         descansoTransicaoSegundos: config.transicao,
-        multiplicadorVelocidade: config.velocidade,
+        tempoSerieSegundos: config.tempoSerie,
         velocidadeExecucao: 1,
       }));
 
@@ -711,7 +715,7 @@ async function criarParticipantes(treinos: TreinosPorNivel) {
             senha: senhaHash,
             dataAdesao,
             sexo: cenario.sexo,
-            dataNascimento: cenario.idade !== null ? dataNascimentoComIdade(cenario.idade, 1 + (index % 9)) : null,
+            dataNascimento: dataNascimentoComIdade(cenario.idade, 1 + (index % 9)),
             ...(cenario.avatar
               ? { perfil: { create: { avatarGenero: cenario.avatar, nomeAvatar: cenario.nomeAvatar } } }
               : {}),

@@ -70,6 +70,15 @@ categoriasRouter.put('/:id', async (req, res) => {
 categoriasRouter.delete('/:id', async (req, res) => {
   try {
     const id = Number(req.params.id);
+    // Categoria com exercícios não pode ser excluída (os exercícios ficariam sem categoria).
+    const exerciciosDaCategoria = await prisma.exercicio.count({ where: { categoriaId: id } });
+    if (exerciciosDaCategoria > 0) {
+      res.status(409).json({
+        codigo: 'CATEGORIA_EM_USO',
+        mensagem: `Não é possível excluir: ${exerciciosDaCategoria} exercício(s) usam esta categoria. Mude a categoria desses exercícios antes de excluí-la.`,
+      });
+      return;
+    }
     await prisma.categoria.delete({ where: { id } });
     res.status(204).end();
   } catch (error) {

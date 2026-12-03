@@ -521,6 +521,8 @@ participantesRouter.patch('/:participanteId/push-token', async (req, res) => {
   }
 });
 
+const TAMANHO_MAXIMO_NOME_AVATAR = 40; // mesmo limite do campo no app
+
 participantesRouter.patch('/:participanteId/avatar', async (req, res) => {
   const participanteId = Number(req.params.participanteId);
 
@@ -539,7 +541,16 @@ participantesRouter.patch('/:participanteId/avatar', async (req, res) => {
       .json({ error: 'avatarGenero deve ser "FEMININO" ou "MASCULINO"' });
   }
 
-  const nomeFinal = typeof nomeAvatar === 'string' ? nomeAvatar.trim() || null : null;
+  // O nome do avatar é obrigatório (HU 3): é a identificação do participante no ranking.
+  const nomeFinal = typeof nomeAvatar === 'string' ? nomeAvatar.trim() : '';
+  if (!nomeFinal) {
+    return res.status(400).json({ error: 'Informe o nome do avatar' });
+  }
+  if (nomeFinal.length > TAMANHO_MAXIMO_NOME_AVATAR) {
+    return res
+      .status(400)
+      .json({ error: `O nome do avatar deve ter até ${TAMANHO_MAXIMO_NOME_AVATAR} caracteres` });
+  }
 
   try {
     const perfil = await prisma.perfilGamificado.upsert({

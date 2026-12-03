@@ -29,6 +29,37 @@ export const uploadVideo = multer({
   },
 });
 
+/** Campos do formulário de exercício: um vídeo para cada gênero de avatar. */
+export const CAMPO_VIDEO_FEMININO = 'videoFeminino';
+export const CAMPO_VIDEO_MASCULINO = 'videoMasculino';
+
+export const uploadVideosExercicio = uploadVideo.fields([
+  { name: CAMPO_VIDEO_FEMININO, maxCount: 1 },
+  { name: CAMPO_VIDEO_MASCULINO, maxCount: 1 },
+]);
+
+type ArquivosPorCampo = { [campo: string]: Express.Multer.File[] } | undefined;
+
+/** Arquivo enviado em um campo do formulário (ou undefined se o campo não veio). */
+export function arquivoDoCampo(req: Request, campo: string): Express.Multer.File | undefined {
+  const arquivos = req.files as ArquivosPorCampo;
+  return arquivos?.[campo]?.[0];
+}
+
+/** Apaga os arquivos recém-enviados quando a requisição é recusada (evita arquivo órfão em uploads/). */
+export function descartarUploads(req: Request): void {
+  const arquivos = req.files as ArquivosPorCampo;
+  for (const lista of Object.values(arquivos ?? {})) {
+    for (const arquivo of lista) {
+      try {
+        fs.unlinkSync(arquivo.path);
+      } catch {
+        // Já removido: nada a fazer.
+      }
+    }
+  }
+}
+
 // Usa PUBLIC_BASE_URL quando definido, pra gerar sempre o mesmo endereço (ex.: o IP da
 // rede local) independente de quem fez a requisição — assim o vídeo funciona tanto pro
 // pesquisador quanto pro app mobile em outro aparelho. Sem essa variável, cai no host da
