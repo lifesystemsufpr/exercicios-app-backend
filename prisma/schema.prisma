@@ -74,7 +74,7 @@ model Participante {
 model PerfilGamificado {
   participanteId Int          @id @map("participante_id")
   avatarGenero   GeneroAvatar @map("avatar_genero")
-  nomeAvatar     String?      @map("nome_avatar")
+  nomeAvatar     String       @map("nome_avatar")
   faseAtual      FaseTreino   @default(INICIANTE) @map("fase_atual")
   nivelAtual     Int          @default(1) @map("nivel_atual")
   pontos         Int          @default(0)

@@ -81,9 +81,6 @@ type LinhaRanking = {
   ehVoce: boolean;
 };
 
-/** Exibido só se um perfil antigo não tiver nome de avatar (hoje o nome é obrigatório). */
-const NOME_AVATAR_PADRAO = 'Participante';
-
 /**
  * Monta o ranking ordenado de uma fase inteira (critérios do documento de
  * gamificação): pontos, estrelas, medalhas e troféus, todos do maior para o menor;
@@ -100,7 +97,7 @@ async function construirRankingDaFase(fase: FaseTreino, participanteIdAtual: num
     .map((perfil) => ({
       participanteId: perfil.participanteId,
       // Só o nome do avatar aparece no ranking (o nome do cadastro é dado pessoal e nunca é exibido).
-      nome: perfil.nomeAvatar?.trim() || NOME_AVATAR_PADRAO,
+      nome: perfil.nomeAvatar,
       pontos: perfil.pontos,
       estrelas: perfil.estrelas,
       medalhas: perfil.medalhas,

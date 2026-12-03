@@ -717,7 +717,7 @@ async function criarParticipantes(treinos: TreinosPorNivel) {
             sexo: cenario.sexo,
             dataNascimento: dataNascimentoComIdade(cenario.idade, 1 + (index % 9)),
             ...(cenario.avatar
-              ? { perfil: { create: { avatarGenero: cenario.avatar, nomeAvatar: cenario.nomeAvatar } } }
+              ? { perfil: { create: { avatarGenero: cenario.avatar, nomeAvatar: nomeAvatarObrigatorio(cenario) } } }
               : {}),
           },
         },
@@ -791,6 +791,13 @@ async function criarParticipantes(treinos: TreinosPorNivel) {
   }
 
   return { resumo, avisos };
+}
+
+function nomeAvatarObrigatorio(cenario: { nome: string; nomeAvatar?: string }): string {
+  if (!cenario.nomeAvatar?.trim()) {
+    throw new Error(`Cenário "${cenario.nome}" tem avatar mas não tem nome de avatar.`);
+  }
+  return cenario.nomeAvatar.trim();
 }
 
 async function main() {

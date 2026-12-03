@@ -423,7 +423,7 @@ participantesRouter.get('/:participanteId/perfil', async (req, res) => {
       pontos: participante.perfil?.pontos ?? 0,
       totalTreinosConcluidos,
       avatarGenero: participante.perfil?.avatarGenero ?? null,
-      nomeAvatar: participante.perfil?.nomeAvatar ?? null,
+      nomeAvatar: participante.perfil?.nomeAvatar ?? null, // null = avatar ainda não escolhido
       nivelAtual,
       proximoNivel: {
         nivelAtual: progresso.nivelAtualLabel,

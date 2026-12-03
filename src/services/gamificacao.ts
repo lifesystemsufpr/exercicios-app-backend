@@ -1,6 +1,5 @@
 import {
   FaseTreino,
-  GeneroAvatar,
   StatusSessao,
   type PrismaClient,
 } from '../../generated/prisma/client';
@@ -407,19 +406,11 @@ export async function recalcularGamificacaoParticipante(
     participante?.faseInicial ?? FaseTreino.INICIANTE,
   );
 
-  await prismaClient.perfilGamificado.upsert({
+  // O perfil nasce quando o participante escolhe o avatar e o nome do avatar
+  // (obrigatório). Aqui só se atualiza o progresso: sem perfil, nada é criado.
+  await prismaClient.perfilGamificado.updateMany({
     where: { participanteId },
-    update: {
-      faseAtual: perfilCalculado.faseAtual,
-      nivelAtual: perfilCalculado.nivelAtual,
-      pontos: perfilCalculado.pontos,
-      estrelas: perfilCalculado.estrelas,
-      medalhas: perfilCalculado.medalhas,
-      trofeus: perfilCalculado.trofeus,
-    },
-    create: {
-      participanteId,
-      avatarGenero: GeneroAvatar.FEMININO,
+    data: {
       faseAtual: perfilCalculado.faseAtual,
       nivelAtual: perfilCalculado.nivelAtual,
       pontos: perfilCalculado.pontos,
