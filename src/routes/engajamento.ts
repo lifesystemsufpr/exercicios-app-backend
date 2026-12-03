@@ -148,7 +148,7 @@ engajamentoRouter.get('/', validarPermissaoVisualizarEngajamento, async (req, re
       return;
     }
 
-    const fase = participante.perfil?.faseAtual ?? FaseTreino.INICIANTE;
+    const fase = participante.perfil?.faseAtual ?? participante.faseInicial;
     const nivelAtual = participante.perfil?.nivelAtual ?? 1;
     const sessoes = participante.sessoes;
 

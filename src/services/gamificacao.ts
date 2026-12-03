@@ -34,7 +34,7 @@ export const filtroSessoesQueContam = {
 
 type PrismaExecutor = Pick<
   PrismaClient,
-  'sessaoTreino' | 'perfilGamificado'
+  'sessaoTreino' | 'perfilGamificado' | 'participante'
 >;
 
 type SessaoGamificacao = {
@@ -179,14 +179,24 @@ export function indiceConclusaoNivel(
   return null;
 }
 
-function calcularFaseNivelAtual(sessoesPorNivel: Map<string, SessaoGamificacao[]>): {
+/**
+ * A progressão começa na fase inicial definida no cadastro do participante
+ * (`Participante.faseInicial`): as fases anteriores a ela são ignoradas, e a
+ * partir dela o participante sobe de fase ao concluir os dois níveis.
+ */
+function calcularFaseNivelAtual(
+  sessoesPorNivel: Map<string, SessaoGamificacao[]>,
+  faseInicial: FaseTreino,
+): {
   faseAtual: FaseTreino;
   nivelAtual: number;
 } {
-  let faseAtual: FaseTreino = FaseTreino.INICIANTE;
+  let faseAtual: FaseTreino = faseInicial;
   let nivelAtual = 1;
 
-  for (const fase of FASES) {
+  const indiceFaseInicial = Math.max(FASES.indexOf(faseInicial), 0);
+
+  for (const fase of FASES.slice(indiceFaseInicial)) {
     const nivel1 = sessoesPorNivel.get(chaveNivel(fase, 1)) ?? [];
     const nivel2 = sessoesPorNivel.get(chaveNivel(fase, 2)) ?? [];
     const nivel1Completo = indiceConclusaoNivel(nivel1) !== null;
@@ -212,7 +222,10 @@ function calcularFaseNivelAtual(sessoesPorNivel: Map<string, SessaoGamificacao[]
   return { faseAtual, nivelAtual };
 }
 
-function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado {
+function calcularPerfilGamificado(
+  sessoes: SessaoGamificacao[],
+  faseInicial: FaseTreino = FaseTreino.INICIANTE,
+): PerfilCalculado {
   const sessoesOrdenadas = [...sessoes].sort(
     (a, b) => a.dataInicio.getTime() - b.dataInicio.getTime(),
   );
@@ -236,7 +249,7 @@ function calcularPerfilGamificado(sessoes: SessaoGamificacao[]): PerfilCalculado
     sessoesPorSemana.set(semanaKey, [...(sessoesPorSemana.get(semanaKey) ?? []), sessao]);
   }
 
-  const { faseAtual, nivelAtual } = calcularFaseNivelAtual(sessoesPorNivel);
+  const { faseAtual, nivelAtual } = calcularFaseNivelAtual(sessoesPorNivel, faseInicial);
   let pontos = 0;
   let estrelas = 0;
   let medalhas = 0;
@@ -372,18 +385,27 @@ export async function recalcularGamificacaoParticipante(
   prismaClient: PrismaExecutor,
   participanteId: number,
 ): Promise<PerfilCalculado> {
-  const sessoes = await prismaClient.sessaoTreino.findMany({
-    where: {
-      participanteId,
-      ...filtroSessoesQueContam,
-    },
-    include: {
-      treino: true,
-    },
-    orderBy: { dataInicio: 'asc' },
-  });
+  const [sessoes, participante] = await Promise.all([
+    prismaClient.sessaoTreino.findMany({
+      where: {
+        participanteId,
+        ...filtroSessoesQueContam,
+      },
+      include: {
+        treino: true,
+      },
+      orderBy: { dataInicio: 'asc' },
+    }),
+    prismaClient.participante.findUnique({
+      where: { id: participanteId },
+      select: { faseInicial: true },
+    }),
+  ]);
 
-  const perfilCalculado = calcularPerfilGamificado(sessoes as SessaoGamificacao[]);
+  const perfilCalculado = calcularPerfilGamificado(
+    sessoes as SessaoGamificacao[],
+    participante?.faseInicial ?? FaseTreino.INICIANTE,
+  );
 
   await prismaClient.perfilGamificado.upsert({
     where: { participanteId },

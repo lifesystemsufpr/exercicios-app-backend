@@ -2,8 +2,8 @@ import 'dotenv/config';
 import path from 'path';
 import express from 'express';
 import cors from 'cors';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient, Prisma, StatusSessao } from '../generated/prisma/client';
+import { Prisma, StatusSessao } from '../generated/prisma/client';
+import { prisma } from './prismaClient';
 
 import { autenticacaoRouter } from './routes/autenticacao';
 import { participantesRouter } from './routes/participantes';
@@ -20,9 +20,7 @@ import {
 } from './services/gamificacao';
 import { iniciarAgendadorNotificacoes } from './services/agendadorNotificacoes';
 
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const app = express();
-const prisma = new PrismaClient({ adapter });
 
 const origensPermitidas = [
   'http://localhost:5173',

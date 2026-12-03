@@ -102,7 +102,7 @@ treinosRouter.get('/participante/:participanteId/ativo', async (req, res) => {
       return;
     }
 
-    const fase = participante.perfil?.faseAtual ?? FaseTreino.INICIANTE;
+    const fase = participante.perfil?.faseAtual ?? participante.faseInicial;
     const nivel = participante.perfil?.nivelAtual ?? 1;
 
     const treino = await selecionarTreinoAtivoDoParticipante(fase, nivel, participanteId);

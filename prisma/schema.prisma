@@ -41,6 +41,14 @@ model Participante {
    */
   sexo           Sexo              @map("sexo")
   /**
+   * Fase em que o participante começa o programa, definida pelo administrador
+   * no cadastro (e ajustável na edição). A progressão automática por treinos
+   * concluídos continua a partir dela — ver `calcularFaseNivelAtual` em
+   * src/services/gamificacao.ts. `PerfilGamificado.faseAtual` é a fase em que
+   * ele está agora; esta é só o ponto de partida.
+   */
+  faseInicial    FaseTreino        @default(INICIANTE) @map("fase_inicial")
+  /**
    * Token do Expo Push Notifications do dispositivo mais recente em que o
    * participante fez login. Usado pelo agendador de notificações (lembrete
    * padrão, lembrete repetido e lembrete semanal) para enviar push "fora do

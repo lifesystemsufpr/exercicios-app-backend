@@ -483,7 +483,7 @@ dashboardRouter.get('/', async (req, res) => {
       dataAdesao: p.dataAdesao,
       dataNascimento: p.dataNascimento,
       sexo: p.sexo,
-      faseAtual: p.perfil?.faseAtual ?? FaseTreino.INICIANTE,
+      faseAtual: p.perfil?.faseAtual ?? p.faseInicial,
       sessoes: p.sessoes,
     }));
 
